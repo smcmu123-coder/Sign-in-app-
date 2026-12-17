@@ -291,7 +291,7 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
 <!-- ================= ADD NEW ================= -->
 <section id="add" class="screen">
   <div class="formcard">
-    <h1 id="addTitle">Add new employee</h1>
+    <h1 id="addTitle">Add new operative</h1>
     <p class="lead">Enter your name, then look at the camera to register your face.</p>
     <div class="field"><label for="fFirst">First name</label><input id="fFirst" autocomplete="off" autocapitalize="words"></div>
     <div class="field"><label for="fLast">Last name</label><input id="fLast" autocomplete="off" autocapitalize="words"></div>
@@ -312,7 +312,7 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
     <h1>Admin</h1>
     <div class="tabs">
       <button class="tab on" data-tab="records">Records</button>
-      <button class="tab" data-tab="staff">Employees</button>
+      <button class="tab" data-tab="staff">Operatives</button>
       <button class="tab" data-tab="settings">Settings</button>
       <button id="adminClose" class="btn sm dark">Back to kiosk</button>
     </div>
@@ -949,7 +949,7 @@ async function startFlow(mode) {
   try {
     await autoSignOut();
     if (!S.employees.some(e => e.active && e.samples?.length)) {
-      await showMsg({ icon: '!', title: 'No one registered yet', text: 'Tap Add New to register the first employee.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 8000 });
+      await showMsg({ icon: '!', title: 'No one registered yet', text: 'Tap Add New to register the first operative.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 8000 });
       return;
     }
     const ctl = { cancelled: false }, skip = new Set(); scanCtl = ctl;
@@ -1040,7 +1040,7 @@ let addReturn = 'home', reenrolId = null;
 
 function openAdd(returnTo = 'home', emp = null) {
   addReturn = returnTo; reenrolId = emp ? emp.id : null;
-  $('#addTitle').textContent = emp ? `Re-register face — ${fullName(emp)}` : 'Add new employee';
+  $('#addTitle').textContent = emp ? `Re-register face — ${fullName(emp)}` : 'Add new operative';
   $('#fFirst').value = emp ? emp.first : '';
   $('#fLast').value = emp ? emp.last : '';
   $('#fFirst').disabled = $('#fLast').disabled = !!emp;
@@ -1207,7 +1207,7 @@ async function runEnrol(first, last) {
     }
     await DB.put('employees', emp);
     try { await saveSettings(); } catch {}
-    await showMsg({ icon: '✓', ok: true, title: existing ? 'Face re-registered' : `${fullName(emp)} added`, text: `Employee ID ${emp.id}. You can now sign in with your face.`, timeout: 4500 });
+    await showMsg({ icon: '✓', ok: true, title: existing ? 'Face re-registered' : `${fullName(emp)} added`, text: `Operative ID ${emp.id}. You can now sign in with your face.`, timeout: 4500 });
   } catch (e) {
     if (!(e instanceof EngineFault)) throw e;
     if (restartEngine(existing ? null : { mode: 'add', first, last })) { scanMsg('One moment…'); scanHint('Restarting the scanner'); await wait(10000); }
@@ -1332,7 +1332,7 @@ function recordsHTML() {
         <button class="btn sm primary" id="vCsv">Export CSV</button>
       </div>
       ${people.length ? `<div class="tablewrap"><table>
-        <thead><tr><th>Employee</th>${days.map(d => `<th>${esc(dayHeadK(d))}</th>`).join('')}</tr></thead>
+        <thead><tr><th>Operative</th>${days.map(d => `<th>${esc(dayHeadK(d))}</th>`).join('')}</tr></thead>
         <tbody>${people.map((p, pi) => `<tr><td style="white-space:nowrap;font-weight:600">${esc(p.name)}<div style="font-weight:400;color:var(--muted);font-size:13px">${esc(p.id)}</div></td>${days.map(d => {
           const es = weekRecs.filter(r => r.empId === p.id && r.date === d).sort((a, b) => a.in.localeCompare(b.in));
           return `<td class="cell" data-vp="${pi}" data-vd="${d}">${es.length ? es.map(r => `<div class="ent" data-vid="${esc(r.id)}">${hm(r.in)}–${r.out ? hm(r.out) : '<span class="tag">On site</span>'}${r.outSrc === 'auto' ? '<span class="tag dark">Auto</span>' : ''}${r.edits?.length || r.inSrc === 'manual' ? '<span class="tag grey">Edited</span>' : ''}</div>`).join('') : '<span class="addc">+</span>'}</td>`;
@@ -1427,11 +1427,11 @@ async function editPastJob(job) {
 /* ---------- edit / add sign-ins ---------- */
 async function editEntry(rec, preset = {}) {
   const emps = S.employees.filter(e => e.active || (rec && e.id === rec.empId)).sort((a, b) => fullName(a).localeCompare(fullName(b)));
-  if (!rec && !emps.length) { toast('Register an employee first'); return; }
+  if (!rec && !emps.length) { toast('Register an operative first'); return; }
   const pick = rec ? rec.empId : preset.empId;
   const html = `
     ${rec ? `<p style="margin-top:0;font-size:17px"><b>${esc(nameOf(rec))}</b> · ${esc(rec.empId)}</p>`
-      : `<div class="field"><label>Employee</label><select name="emp">${emps.map(e => `<option value="${esc(e.id)}" ${e.id === pick ? 'selected' : ''}>${esc(fullName(e))} (${esc(e.id)})</option>`).join('')}</select></div>`}
+      : `<div class="field"><label>Operative</label><select name="emp">${emps.map(e => `<option value="${esc(e.id)}" ${e.id === pick ? 'selected' : ''}>${esc(fullName(e))} (${esc(e.id)})</option>`).join('')}</select></div>`}
     <div class="field"><label>Date</label><input type="date" name="date" value="${rec ? rec.date : preset.date || dKey(new Date())}"></div>
     <div class="row">
       <div class="field" style="flex:1"><label>Sign in</label><input type="time" name="tin" value="${rec ? hm(rec.in) : ''}"></div>
@@ -1487,7 +1487,7 @@ function exportWeekCsv() {
     .sort((a, b) => (a.date === b.date ? a.in.localeCompare(b.in) : a.date.localeCompare(b.date)));
   const cell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const uk = k => k.split('-').reverse().join('/');
-  const head = ['Week commencing', 'Date', 'Day', 'Project number', 'Job', 'Employee ID', 'First name', 'Last name', 'Sign in', 'Sign out', 'Sign in method', 'Sign out method', 'Edited'];
+  const head = ['Week commencing', 'Date', 'Day', 'Project number', 'Job', 'Operative ID', 'First name', 'Last name', 'Sign in', 'Sign out', 'Sign in method', 'Sign out method', 'Edited'];
   const lines = [head.join(',')].concat(recs.map(r => {
     const e = partsOf(r);
     return [uk(view.wc), uk(r.date), parseKey(r.date).toLocaleDateString('en-GB', { weekday: 'long' }), job?.number || '', job?.name || '', r.empId, e.first, e.last,
@@ -1500,7 +1500,7 @@ function exportWeekCsv() {
 function staffHTML() {
   const emps = [...S.employees].sort((a, b) => (a.active === b.active ? fullName(a).localeCompare(fullName(b)) : a.active ? -1 : 1));
   return `
-    <div class="filters"><span style="flex:1"></span><button class="btn sm primary" id="staffAdd">+ Add employee</button></div>
+    <div class="filters"><span style="flex:1"></span><button class="btn sm primary" id="staffAdd">+ Add operative</button></div>
     ${emps.length ? `<div class="tablewrap"><table>
       <thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Face templates</th><th>Registered</th><th></th></tr></thead>
       <tbody>${emps.map(e => {
@@ -1516,7 +1516,7 @@ function staffHTML() {
           ${e.active ? `<button class="btn sm" data-deact="${e.id}">Deactivate</button>` : ''}
           <button class="btn sm dark" data-del="${e.id}">Delete</button>
         </td></tr>`; }).join('')}</tbody>
-    </table></div>` : '<div class="empty">No employees yet.</div>'}`;
+    </table></div>` : '<div class="empty">No operatives yet.</div>'}`;
 }
 
 /* ---------- settings tab ---------- */
@@ -1556,7 +1556,7 @@ function settingsHTML() {
       <div class="setcard"><h3>Backup</h3><p>Everything is stored only on this device. Download a backup regularly. It contains face templates, so keep it secure.</p>
         <div class="row"><button class="btn sm primary" id="sBackup">Download backup</button><label class="btn sm">Restore backup<input type="file" id="sRestore" accept=".json,application/json" class="vh"></label></div></div>
       <div class="setcard"><h3>Storage</h3><p id="sStore">Checking…</p></div>
-      <div class="setcard"><h3>Delete all data</h3><p>Removes every employee, face template, job and sign-in record from this device.</p>
+      <div class="setcard"><h3>Delete all data</h3><p>Removes every operative, face template, job and sign-in record from this device.</p>
         <button class="btn sm dark" id="sWipe">Delete everything</button></div>
     </div>`;
 }
@@ -1690,7 +1690,7 @@ async function restoreBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { toast('That file isn’t a valid backup'); return; }
   if (data.app !== 'cgc-signin' || !Array.isArray(data.employees) || !Array.isArray(data.records)) { toast('That file isn’t a sign-in backup'); return; }
-  if (!(await confirmBox('Restore backup?', `This replaces everything on this device with the backup from ${new Date(data.exported).toLocaleString('en-GB')} (${data.employees.length} employees, ${data.records.length} records).`, 'Restore'))) return;
+  if (!(await confirmBox('Restore backup?', `This replaces everything on this device with the backup from ${new Date(data.exported).toLocaleString('en-GB')} (${data.employees.length} operatives, ${data.records.length} records).`, 'Restore'))) return;
   await DB.clear('employees'); await DB.clear('records');
   for (const e of data.employees) await DB.put('employees', e);
   for (const r of data.records) await DB.put('records', r);
@@ -1700,7 +1700,7 @@ async function restoreBackup(file) {
 }
 
 async function wipeAll() {
-  if (!(await confirmBox('Delete everything?', 'Every employee, face template and attendance record on this device will be permanently deleted. Download a backup first if you need one.', 'Continue', 'dark'))) return;
+  if (!(await confirmBox('Delete everything?', 'Every operative, face template and attendance record on this device will be permanently deleted. Download a backup first if you need one.', 'Continue', 'dark'))) return;
   const r = await modal({
     title: 'Type DELETE to confirm',
     html: '<div class="field"><input name="c" autocomplete="off" autocapitalize="characters"></div>',
@@ -1716,7 +1716,7 @@ async function wipeAll() {
 
 async function showStorage() {
   const el = $('#sStore'); if (!el) return;
-  let txt = `${S.employees.length} employees, ${S.records.length} records.`;
+  let txt = `${S.employees.length} operatives, ${S.records.length} records.`;
   try {
     const persisted = await navigator.storage?.persisted?.();
     txt += persisted ? ' Storage is protected from automatic clearing.' : ' Add this app to the Home Screen so storage isn’t cleared.';
