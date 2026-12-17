@@ -71,7 +71,7 @@ button{font:inherit;cursor:pointer;border:0}
   .add,.adminbtn{padding:12px 12px;font-size:16px;white-space:nowrap}
 }
 @media (max-height:560px){
-  #scan.screen{--circle:28vh;--badge:11vh}
+  #scan.screen{--fh:32vh;--badge:10vh}
   #scan.screen #video{object-fit:contain}
   .top{padding:0 8px 8px}
   .clock{font-size:48px}
@@ -80,39 +80,43 @@ button{font:inherit;cursor:pointer;border:0}
 }
 
 /* ---------- Scan ---------- */
-#scan{background:var(--white);color:var(--ink);--circle:min(48vh,58vw);--badge:min(13vh,18vw)}
+#scan{background:var(--white);color:var(--ink);--fh:min(49vh,76vw);--fw:calc(var(--fh) * .76);--face:50% / 42% 42% 58% 58%;--badge:min(12vh,17vw)}
 .scanhead{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 12px}
 .scantitle{font-size:24px;font-weight:700}
 .ghost{background:var(--tint);color:var(--ink);border:2px solid var(--border);border-radius:12px;padding:12px 22px;font-size:18px;font-weight:600}
-.camwrap{position:relative;flex:1;overflow:hidden;background:var(--white)}
-#video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
-.oval{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;transform:translate(-50%,-50%);
-  border-radius:50%;box-shadow:0 0 0 9999px #fff;border:6px solid var(--tint2);transition:border-color 200ms ease}
-.oval.good{border-color:#4CC870}
-.ring{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;transform:translate(-50%,-50%);pointer-events:none}
-.ring i{position:absolute;top:0;width:50%;height:100%;overflow:hidden}
+.camwrap{position:relative;flex:1;border-radius:24px;overflow:hidden;background:#C9D1CB}
+#blur{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1) scale(1.04)}
+.veil{position:absolute;inset:0;background:#fff;opacity:0;transition:opacity 500ms ease}
+.camwrap.bright .veil{opacity:.97}
+/* the face shape: the sharp picture is cut to it, and the rim behind shows as its outline */
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);
+  clip-path:inset(calc(48% - var(--fh) / 2) calc(50% - var(--fw) / 2) calc(52% - var(--fh) / 2) calc(50% - var(--fw) / 2) round calc(var(--fw) / 2) / calc(var(--fh) * .42) calc(var(--fh) * .42) calc(var(--fh) * .58) calc(var(--fh) * .58))}
+.oval,.ring,.seek{position:absolute;left:50%;top:48%;width:calc(var(--fw) + 20px);height:calc(var(--fh) + 20px);transform:translate(-50%,-50%);border-radius:var(--face);pointer-events:none}
+.oval{background:#fff;transition:background-color 200ms ease}
+.oval.good{background:#4CC870}
+.ring{overflow:hidden}
+.ring i{position:absolute;top:0;width:calc(50% + 1px);height:100%;overflow:hidden}
 .ring i:first-child{right:0}.ring i:last-child{left:0}
-.ring b{position:absolute;top:0;width:200%;height:100%;border-radius:50%;border:10px solid transparent;border-left-color:#4CC870;border-top-color:#4CC870;will-change:transform}
-.ring i:first-child b{right:0;transform:rotate(-45deg)}
-.ring i:last-child b{left:0;transform:rotate(135deg)}
-.seek{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;border-radius:50%;border:6px solid #4CC870;pointer-events:none;
-  transform:translate(-50%,-50%);animation:seek 1200ms var(--ease-in-out) infinite}
-.ring:not(.hidden) ~ .seek,.arrow:not(.hidden) ~ .seek{display:none}
-@keyframes seek{0%,100%{opacity:.15;transform:translate(-50%,-50%) scale(1)}50%{opacity:.9;transform:translate(-50%,-50%) scale(1.03)}}
+.ring b{position:absolute;top:50%;width:calc(var(--fh) * 1.5);height:calc(var(--fh) * 1.5);margin:calc(var(--fh) * -.75);background:linear-gradient(90deg,#4CC870 50%,transparent 50%);will-change:transform}
+.ring i:first-child b{left:1px}
+.ring i:last-child b{left:calc(100% - 1px);transform:rotate(180deg)}
+.seek{background:#4CC870;animation:seek 1200ms var(--ease-in-out) infinite}
+.ring:not(.hidden) ~ .seek,.camwrap.posing .seek{display:none}
+@keyframes seek{0%,100%{opacity:.1;transform:translate(-50%,-50%) scale(1)}50%{opacity:1;transform:translate(-50%,-50%) scale(1.025)}}
 .oval.snap{animation:snap 260ms var(--ease-out)}
-@keyframes snap{0%{transform:translate(-50%,-50%) scale(1)}40%{transform:translate(-50%,-50%) scale(1.035)}100%{transform:translate(-50%,-50%) scale(1)}}
-.arrow.hold{animation:none}
+@keyframes snap{0%{transform:translate(-50%,-50%) scale(1)}40%{transform:translate(-50%,-50%) scale(1.045)}100%{transform:translate(-50%,-50%) scale(1)}}
 .arrow{position:absolute;left:50%;top:48%;width:var(--badge);height:var(--badge);margin:calc(var(--badge) / -2);border-radius:50%;
   background:var(--green);border:3px solid #fff;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 .arrow svg{width:62%;height:62%}
 .arrow .tickpath,.arrow.ok .arrowpath{display:none}
 .arrow.ok .tickpath{display:inline}
-.arrow.up{transform:translateY(calc(var(--circle) / -2));--nx:0;--ny:-14px}
-.arrow.left{transform:translateX(calc(var(--circle) / -2));--nx:-14px;--ny:0}
-.arrow.right{transform:translateX(calc(var(--circle) / 2));--nx:14px;--ny:0}
+.arrow.up{transform:translateY(calc(var(--fh) / -2));--nx:0;--ny:-12px}
+.arrow.left{transform:translateX(calc(var(--fw) / -2));--nx:-14px;--ny:0}
+.arrow.right{transform:translateX(calc(var(--fw) / 2));--nx:14px;--ny:0}
 .arrow.left:not(.ok) svg{rotate:-90deg}
 .arrow.right:not(.ok) svg{rotate:90deg}
 .arrow:not(.ok){animation:nudge 1100ms var(--ease-in-out) infinite}
+.arrow.hold{animation:none}
 @keyframes nudge{0%,100%{translate:0 0}50%{translate:var(--nx) var(--ny)}}
 .bar{height:8px;background:var(--tint2);border-radius:99px;margin:14px 6px 0;overflow:hidden}
 .bar>div{height:100%;width:100%;background:var(--green);transform:scaleX(0);transform-origin:left;transition:transform 200ms var(--ease-out)}
@@ -278,12 +282,14 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
     <div id="scanTitle" class="scantitle">Signing in</div>
     <button id="scanCancel" class="ghost">Cancel</button>
   </div>
-  <div class="camwrap">
-    <video id="video" playsinline muted autoplay></video>
+  <div class="camwrap" id="camwrap">
+    <canvas id="blur" width="96" height="72" aria-hidden="true"></canvas>
+    <div class="veil"></div>
     <div id="oval" class="oval"></div>
     <div id="ring" class="ring hidden" aria-hidden="true"><i><b></b></i><i><b></b></i></div>
-    <div id="arrow" class="arrow hidden" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path class="arrowpath" d="M24 41V8M10 21L24 7l14 14"/><path class="tickpath" d="M10 25l10 10 19-21"/></svg></div>
     <div class="seek" aria-hidden="true"></div>
+    <video id="video" playsinline muted autoplay></video>
+    <div id="arrow" class="arrow hidden" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path class="arrowpath" d="M24 41V8M10 21L24 7l14 14"/><path class="tickpath" d="M10 25l10 10 19-21"/></svg></div>
   </div>
   <div class="bar hidden"><div id="scanBar"></div></div>
   <div id="scanMsg" class="scanmsg">Starting camera…</div>
@@ -611,6 +617,26 @@ function stopCamera() {
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
   video.srcObject = null;
 }
+/* The blurred surroundings: a tiny copy of the picture stretched to fill the space. Shrinking it is what
+   blurs it, which costs the tablet far less than a live blur effect would. */
+const blurCtx = $('#blur').getContext('2d', { alpha: false });
+const smallCanvas = document.createElement('canvas'); smallCanvas.width = 20; smallCanvas.height = 15;
+const smallCtx = smallCanvas.getContext('2d', { alpha: false });
+let blurTimer = null;
+function drawBlur(first = false) {
+  if (currentScreen !== 'scan') { clearInterval(blurTimer); blurTimer = null; return; }
+  if (video.readyState < 2 || !video.videoWidth) return;
+  const w = video.videoWidth >= video.videoHeight ? 20 : 15, h = 35 - w, c = blurCtx.canvas;
+  if (smallCanvas.width !== w) { smallCanvas.width = w; smallCanvas.height = h; c.width = w === 20 ? 96 : 72; c.height = w === 20 ? 72 : 96; }
+  smallCtx.imageSmoothingQuality = blurCtx.imageSmoothingQuality = 'high';
+  smallCtx.globalAlpha = first === true ? 1 : 0.5; smallCtx.drawImage(video, 0, 0, w, h);   // half-blending with the last one keeps it smooth
+  blurCtx.drawImage(smallCanvas, 0, 0, c.width, c.height);
+}
+// Waits for a picture taken after now, so a scan can never start on a leftover one of the last person.
+function freshFrame() {
+  const next = () => new Promise(r => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(() => r()) : setTimeout(r, 70)));
+  return Promise.race([next().then(next), wait(600)]);
+}
 const scheduleCamStop = () => { clearTimeout(camStopTimer); camStopTimer = setTimeout(stopCamera, 300000); };
 
 /* ---------------- face engine ---------------- */
@@ -799,11 +825,16 @@ async function look(live = false, fresh = false) {
   let hint = '';
   if (m.size < 0.18) hint = 'Move closer';
   else if (m.size > 0.85) hint = 'Move back a little';
-  else if (Math.abs(m.cx - 0.5) > 0.3 || Math.abs(m.cy - 0.5) > 0.32) hint = 'Centre your face in the circle';
+  else if (Math.abs(m.cx - 0.5) > 0.3 || Math.abs(m.cy - 0.5) > 0.32) hint = 'Centre your face in the shape';
   else if (face.score < 0.55) hint = 'Hold still';
   return { face, hint };
 }
-async function describe(face) { face.light = drawChip(face.mesh); face.emb = await match(chipCanvas); return face; }
+async function describe(face) {
+  face.light = drawChip(face.mesh);
+  if (face.light < DARK * 1.4) $('#camwrap').classList.add('bright');   // dark: turn the surroundings white to light the face
+  face.emb = await match(chipCanvas);
+  return face;
+}
 async function match(canvas) {
   const began = performance.now(), emb = await guarded(matcher(canvas));
   matchMs = performance.now() - began;
@@ -827,7 +858,7 @@ function restartEngine(then) {
 let scanCtl = null;
 const scanMsg = t => { $('#scanMsg').textContent = t; };
 const scanHint = t => { $('#scanHint').textContent = t || ''; };
-/* The "hold" ring: sweeps round the circle while a picture is being taken and checked.
+/* The "hold" ring: sweeps round the face shape while a picture is being taken and checked.
    It runs on the graphics side, so it stays smooth while the app is busy. */
 const ring = { from: 0, to: 0, began: 0, ms: 1, runs: [] };
 const ringAt = () => ring.from + (ring.to - ring.from) * Math.min(1, (performance.now() - ring.began) / ring.ms);
@@ -837,7 +868,7 @@ function ringTo(to, ms) {
   Object.assign(ring, { from, to, began: performance.now(), ms: Math.max(1, ms) });
   ring.runs.forEach(a => a.cancel());
   $('#ring').classList.remove('hidden');
-  const right = p => `rotate(${-45 + 360 * Math.min(p, .5)}deg)`, left = p => `rotate(${135 + 360 * Math.max(p - .5, 0)}deg)`;
+  const right = p => `rotate(${360 * Math.min(p, .5)}deg)`, left = p => `rotate(${180 + 360 * Math.max(p - .5, 0)}deg)`;
   const mid = from < .5 && to > .5 ? [{ p: .5, offset: (.5 - from) / (to - from) }] : [];
   const steps = [{ p: from, offset: 0 }, ...mid, { p: to, offset: 1 }];
   const [r, l] = document.querySelectorAll('#ring b'), how = { duration: ring.ms, fill: 'forwards' };
@@ -867,10 +898,12 @@ const dbg = t => { const d = $('#debug'); d.classList.toggle('hidden', !S.settin
 async function prepareScan(title, ctl) {
   showScreen('scan');
   $('#scanTitle').textContent = title;
-  showPose(null);
+  showPose(null); $('#camwrap').classList.remove('bright');
   scanMsg('Starting camera…'); scanHint(''); dbg('');
   try { await startCamera(); }
   catch (e) { return { error: 'camera', detail: e }; }
+  await freshFrame();
+  drawBlur(true); clearInterval(blurTimer); blurTimer = setInterval(drawBlur, 80);
   if (!engineReady) {
     scanMsg('Loading face recognition…');
     scanHint('First load can take a few seconds');
@@ -1126,7 +1159,7 @@ const POSES = [
 function showPose(n) {
   const dir = n === null ? null : POSES[n].dir;
   $('#arrow').className = 'arrow ' + (dir || 'hidden'); ringClear();
-  $('#oval').classList.remove('good');
+  $('#oval').classList.remove('good'); $('#camwrap').classList.toggle('posing', !!dir);
   const dots = $('#poseDots'); dots.classList.toggle('hidden', n === null);
   if (n === null) return;
   dots.innerHTML = POSES.map((_, i) => `<span class="${i < n ? 'done' : i === n ? 'now' : ''}"></span>`).join('');
@@ -1193,7 +1226,7 @@ async function captureTurn(ctl, pose, base, { check = false, timeoutMs = 7000, s
     if (performance.now() - start > timeoutMs) return null;
     const { face: f, hint } = await look(false, check);
     if (ctl.cancelled) break;
-    if (!f || hint) { if (hint) scanHint(f ? hint : 'Keep your face in the circle'); continue; }
+    if (!f || hint) { if (hint) scanHint(f ? hint : 'Keep your face in the shape'); continue; }
     const dx = f.dir.x - base.x, dy = f.dir.y - base.y;
     dbg(`${pose.dir}  x ${dx.toFixed(3)}  y ${dy.toFixed(3)}`);
     if (Math.hypot(dx, dy) > TURN.max) { scanHint('Not so far'); continue; }
@@ -1223,7 +1256,7 @@ async function runEnrol(first, last) {
     showPose(0);
     const s1 = await captureStraight(ctl);
     if (s1 === 'cancel') return;
-    if (!s1) { await fail('Stand in good light with your face in the circle and look straight at the camera. Please try again.'); return; }
+    if (!s1) { await fail('Stand in good light with your face in the shape and look straight at the camera. Please try again.'); return; }
     const base = s1.face.dir, samples = [s1.face.emb];
     const spare = document.createElement('canvas'); spare.width = spare.height = 150;
     await poseDone(0);
