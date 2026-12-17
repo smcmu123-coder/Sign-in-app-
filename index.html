@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Sign In">
 <meta name="theme-color" content="#FFFFFF">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>CGC Site Sign In</title>
 <style>
 :root{
@@ -58,22 +61,46 @@ button{font:inherit;cursor:pointer;border:0}
 @media (orientation:portrait){
   .bigbtns{grid-template-columns:1fr;max-height:none}
 }
+/* phones */
+@media (max-width:600px),(max-height:560px){
+  .brand img{height:44px}
+  .clockwrap{margin:1.5vh 0 1vh}
+  .big{min-height:0;border-radius:20px}
+  .bigbtns{gap:14px;min-height:0;max-height:none}
+  .foot{gap:8px}
+  .add,.adminbtn{padding:12px 12px;font-size:16px;white-space:nowrap}
+}
+@media (max-height:560px){
+  #scan.screen{--circle:28vh;--badge:11vh}
+  #scan.screen #video{object-fit:contain}
+  .top{padding:0 8px 8px}
+  .clock{font-size:48px}
+  .date{font-size:16px;margin-top:2px}
+  .jobbanner{margin-top:6px;padding:4px 14px;font-size:17px}
+}
 
 /* ---------- Scan ---------- */
-#scan{background:var(--white);color:var(--ink)}
+#scan{background:var(--white);color:var(--ink);--circle:min(48vh,58vw);--badge:min(13vh,18vw)}
 .scanhead{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 12px}
 .scantitle{font-size:24px;font-weight:700}
 .ghost{background:var(--tint);color:var(--ink);border:2px solid var(--border);border-radius:12px;padding:12px 22px;font-size:18px;font-weight:600}
 .camwrap{position:relative;flex:1;border-radius:24px;overflow:hidden;background:#000}
 #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
-.oval{position:absolute;left:50%;top:48%;width:min(48vh,58vw);aspect-ratio:1/1;transform:translate(-50%,-50%);
+.oval{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;transform:translate(-50%,-50%);
   border-radius:50%;box-shadow:0 0 0 9999px rgba(0,0,0,.55);border:3px solid rgba(255,255,255,.35);transition:border-color 200ms ease}
-.oval.good{border-color:rgba(76,200,112,.7)}
-.ring{position:absolute;left:50%;top:48%;width:calc(min(48vh,58vw) * 1.28);aspect-ratio:1/1;transform:translate(-50%,-50%);pointer-events:none;overflow:visible}
-.ring line{stroke:rgba(255,255,255,.4);stroke-width:2.4;stroke-linecap:round;transition:stroke 180ms ease,stroke-width 220ms var(--ease-out)}
-.ring line.on{stroke:#4CC870;stroke-width:3.6}
-.ring.done{animation:ringDone 420ms var(--ease-out)}
-@keyframes ringDone{0%{transform:translate(-50%,-50%) scale(1)}45%{transform:translate(-50%,-50%) scale(1.04)}100%{transform:translate(-50%,-50%) scale(1)}}
+.oval.good{border-color:#4CC870;border-width:6px}
+.arrow{position:absolute;left:50%;top:48%;width:var(--badge);height:var(--badge);margin:calc(var(--badge) / -2);border-radius:50%;
+  background:var(--green);border:3px solid #fff;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.arrow svg{width:62%;height:62%}
+.arrow .tickpath,.arrow.ok .arrowpath{display:none}
+.arrow.ok .tickpath{display:inline}
+.arrow.up{transform:translateY(calc(var(--circle) / -2));--nx:0;--ny:-14px}
+.arrow.left{transform:translateX(calc(var(--circle) / -2));--nx:-14px;--ny:0}
+.arrow.right{transform:translateX(calc(var(--circle) / 2));--nx:14px;--ny:0}
+.arrow.left:not(.ok) svg{rotate:-90deg}
+.arrow.right:not(.ok) svg{rotate:90deg}
+.arrow:not(.ok){animation:nudge 1100ms var(--ease-in-out) infinite}
+@keyframes nudge{0%,100%{translate:0 0}50%{translate:var(--nx) var(--ny)}}
 .bar{height:8px;background:var(--tint2);border-radius:99px;margin:14px 6px 0;overflow:hidden}
 .bar>div{height:100%;width:100%;background:var(--green);transform:scaleX(0);transform-origin:left;transition:transform 200ms var(--ease-out)}
 .scanmsg{text-align:center;font-size:clamp(24px,3.4vw,34px);font-weight:700;margin-top:14px;min-height:42px}
@@ -97,7 +124,8 @@ button{font:inherit;cursor:pointer;border:0}
 .msgbtns button.primary{background:var(--green);color:var(--white);border-color:var(--green)}
 
 /* ---------- Add new ---------- */
-#add{background:var(--white);align-items:center;justify-content:center}
+#add{background:var(--white);align-items:center;justify-content:safe center;overflow-y:auto}
+.formcard{flex:none}
 .formcard{width:100%;max-width:640px}
 .formcard h1{font-size:34px;margin:0 0 6px;color:var(--ink)}
 .formcard p.lead{color:var(--muted);font-size:17px;margin:0 0 24px}
@@ -193,10 +221,10 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
 @keyframes draw{to{stroke-dashoffset:0}}
 @keyframes toastIn{from{opacity:0;transform:translate(-50%,16px)}to{opacity:1;transform:translate(-50%,0)}}
 @media (prefers-reduced-motion:reduce){
+  .arrow{animation:none!important}
   #scan.active .camwrap,#add.active .formcard,#admin.active .adminbody,.msgcard.enter,.msgcard.enter .msgicon,body.intro .big,.toast{animation-name:fadeIn}
   .big:active,.btn:active,.add:active,.adminbtn:active,.ghost:active,.tab:active,.msgbtns button:active,.modalcard,.modal.show .modalcard{transform:none}
   .dots span.now{transform:none}
-  .ring.done{animation:none}
 }
 </style>
 </head>
@@ -226,6 +254,7 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
   <div id="engineStatus" class="engine"></div>
   <footer class="foot">
     <button id="btnAdd" class="add">+ Add New</button>
+    <button id="btnInstall" class="add hidden">Install app</button>
     <button id="btnAdmin" class="adminbtn" aria-label="Admin">&#128274; Admin</button>
   </footer>
 </section>
@@ -239,7 +268,7 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
   <div class="camwrap">
     <video id="video" playsinline muted autoplay></video>
     <div id="oval" class="oval"></div>
-    <svg id="ring" class="ring" viewBox="0 0 200 200" aria-hidden="true"></svg>
+    <div id="arrow" class="arrow hidden" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path class="arrowpath" d="M24 41V8M10 21L24 7l14 14"/><path class="tickpath" d="M10 25l10 10 19-21"/></svg></div>
   </div>
   <div class="bar hidden"><div id="scanBar"></div></div>
   <div id="scanMsg" class="scanmsg">Starting camera…</div>
@@ -267,7 +296,7 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
     <div class="field"><label for="fFirst">First name</label><input id="fFirst" autocomplete="off" autocapitalize="words"></div>
     <div class="field"><label for="fLast">Last name</label><input id="fLast" autocomplete="off" autocapitalize="words"></div>
     <div class="notice">
-      <b>How your face data is used.</b> The camera turns your face into a numerical template, stored only on this iPad and used only to record your sign-in and sign-out times. No photos or video are kept. If you'd rather not use face recognition, tell your supervisor and they'll record your times manually instead.
+      <b>How your face data is used.</b> The camera turns your face into a numerical template, stored only on this device and used only to record your sign-in and sign-out times. No photos or video are kept. If you'd rather not use face recognition, tell your supervisor and they'll record your times manually instead.
     </div>
     <div class="err" id="addErr"></div>
     <div class="row">
@@ -308,8 +337,8 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
    face embedding, anti-spoof and liveness models, run on-device.
    ============================================================ */
 
-const ENGINE_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/human@3/dist/human.esm.js';
-const MODELS_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/human@3/models/';
+const ENGINE_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/dist/human.esm.js';
+const MODELS_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/models/';
 
 const HCONFIG = {
   modelBasePath: MODELS_URL,
@@ -355,6 +384,7 @@ const DEFAULTS = {
   deviceId: '',
 };
 const MAX_LEARNED = 10;
+const IS_ANDROID = /android/i.test(navigator.userAgent);
 
 /* ---------------- helpers ---------------- */
 const $ = s => document.querySelector(s);
@@ -579,6 +609,7 @@ function loadEngine() {
     await human.warmup();
     engineReady = true;
     $('#engineStatus').textContent = '';
+    saveForOffline();
     return human;
   })().catch(e => {
     enginePromise = null;
@@ -620,7 +651,7 @@ function assess(f) {
   const cx = (x + w / 2) / vw, cy = (y + h / 2) / vh;
   if (size < 0.22) return { ok: false, msg: 'Move closer' };
   if (size > 0.85) return { ok: false, msg: 'Move back a little' };
-  if (Math.abs(cx - 0.5) > 0.2 || Math.abs(cy - 0.5) > 0.25) return { ok: false, msg: 'Centre your face in the oval' };
+  if (Math.abs(cx - 0.5) > 0.2 || Math.abs(cy - 0.5) > 0.25) return { ok: false, msg: 'Centre your face in the circle' };
   if ((f.faceScore ?? f.score ?? 1) < 0.55) return { ok: false, msg: 'Hold still' };
   const a = f.rotation?.angle || { yaw: 0, pitch: 0, roll: 0 };
   return { ok: true, a };
@@ -630,13 +661,13 @@ function assess(f) {
 let scanCtl = null;
 const scanMsg = t => { $('#scanMsg').textContent = t; };
 const scanHint = t => { $('#scanHint').textContent = t || ''; };
-const scanProgress = p => { if (enrolling) return; ringProgress(p); $('#oval').classList.toggle('good', p > 0); };
+const scanProgress = p => $('#oval').classList.toggle('good', p > 0);
 const dbg = t => { const d = $('#debug'); d.classList.toggle('hidden', !S.settings.debug); if (S.settings.debug) d.textContent = t; };
 
 async function prepareScan(title, ctl) {
   showScreen('scan');
   $('#scanTitle').textContent = title;
-  ringReset(); $('#oval').classList.remove('good');
+  showPose(null); $('#oval').classList.remove('good');
   scanMsg('Starting camera…'); scanHint(''); dbg('');
   try { await startCamera(); }
   catch (e) { return { error: 'camera', detail: e }; }
@@ -651,9 +682,9 @@ async function prepareScan(title, ctl) {
 
 async function showScanError(r) {
   if (r.error === 'camera') {
-    await showMsg({ icon: '!', title: 'Camera not available', text: 'Allow camera access for this site: iPad Settings › Apps › Safari › Camera › Allow. Then try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
+    await showMsg({ icon: '!', title: 'Camera not available', text: 'Allow camera access for this site: ' + (IS_ANDROID ? 'Settings › Apps › Chrome › Permissions › Camera › Allow.' : 'iPad Settings › Apps › Safari › Camera › Allow.') + ' Then try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
   } else {
-    await showMsg({ icon: '!', title: 'Face recognition not loaded', text: 'Check the iPad is connected to the internet, then try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
+    await showMsg({ icon: '!', title: 'Face recognition not loaded', text: 'Check the device is connected to the internet, then try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
   }
 }
 
@@ -822,28 +853,28 @@ function openAdd(returnTo = 'home', emp = null) {
   if (!emp) setTimeout(() => $('#fFirst').focus(), 100);
 }
 
-/* ---------- Face-ID-style ring ---------- */
-const RING_N = 72;                       // tick marks around the circle
-const ringEl = $('#ring');
-ringEl.innerHTML = Array.from({ length: RING_N }, (_, i) => {
-  const a = (i / RING_N) * 2 * Math.PI, r1 = 82, r2 = 94;
-  return `<line x1="${(100 + r1 * Math.cos(a)).toFixed(2)}" y1="${(100 + r1 * Math.sin(a)).toFixed(2)}" x2="${(100 + r2 * Math.cos(a)).toFixed(2)}" y2="${(100 + r2 * Math.sin(a)).toFixed(2)}"/>`;
-}).join('');
-const ticks = [...ringEl.querySelectorAll('line')];
-const ringOn = new Array(RING_N).fill(false);
-let enrolling = false;
-function ringReset() { ringOn.fill(false); ticks.forEach(t => t.classList.remove('on')); ringEl.classList.remove('done'); }
-function ringSet(i) { i = ((i % RING_N) + RING_N) % RING_N; if (!ringOn[i]) { ringOn[i] = true; ticks[i].classList.add('on'); } }
-const ringCount = () => ringOn.reduce((n, v) => n + (v ? 1 : 0), 0);
-// sign-in progress: ticks fill clockwise from the top
-function ringProgress(p) {
-  const n = Math.round(Math.max(0, Math.min(1, p)) * RING_N), top = Math.round(RING_N * 0.75);
-  for (let k = 0; k < RING_N; k++) { const i = (top + k) % RING_N; ringOn[i] = k < n; ticks[i].classList.toggle('on', k < n); }
+/* ---------- registration steps: straight, then follow the arrows ---------- */
+const TURN = { side: 0.06, up: 0.035, max: 0.45 };   // how far to turn, as a share of face size
+const POSES = [
+  { dir: null, text: 'Look straight at the camera' },
+  { dir: 'up', text: 'Look up', hit: (x, y) => -y > TURN.up && -y > Math.abs(x) },
+  { dir: 'left', text: 'Look left', hit: (x, y) => -x > TURN.side && -x > Math.abs(y) },
+  { dir: 'right', text: 'Look right', hit: (x, y) => x > TURN.side && x > Math.abs(y) },
+];
+// n = step number, or null to clear the arrow and the step dots
+function showPose(n) {
+  const dir = n === null ? null : POSES[n].dir;
+  $('#arrow').className = 'arrow ' + (dir || 'hidden');
+  $('#oval').classList.remove('good');
+  const dots = $('#poseDots'); dots.classList.toggle('hidden', n === null);
+  if (n === null) return;
+  dots.innerHTML = POSES.map((_, i) => `<span class="${i < n ? 'done' : i === n ? 'now' : ''}"></span>`).join('');
+  scanMsg(POSES[n].text); scanHint(dir ? 'Turn your head, not just your eyes' : '');
 }
-async function ringFinish() {
-  const left = ringOn.map((v, i) => (v ? -1 : i)).filter(i => i >= 0);
-  for (const i of left) { ringSet(i); await wait(12); }
-  ringEl.classList.add('done');
+async function poseDone(n) {
+  $('#arrow').classList.add('ok'); $('#oval').classList.add('good');
+  $('#poseDots').children[n].className = 'done'; scanHint('');
+  await wait(550);
 }
 
 // Where the head is pointing, in screen terms (mirrored preview): x right, y down.
@@ -883,6 +914,30 @@ async function captureFrames(ctl, test, need = 3, timeoutMs = 25000) {
   return 'cancel';
 }
 
+// Waits for the head to turn the way the arrow points, then keeps a few frames.
+async function captureTurn(ctl, pose, base, need = 3, timeoutMs = 25000) {
+  const start = performance.now(); let buf = [];
+  while (!ctl.cancelled) {
+    if (performance.now() - start > timeoutMs) return null;
+    let res;
+    try { res = await human.detect(video); } catch { await wait(100); continue; }
+    await raf();
+    if (ctl.cancelled) break;
+    const f = res?.face?.[0];
+    if (!f) { scanHint('Keep your face in the circle'); continue; }
+    const q = assess(f);
+    if (!q.ok) { scanHint(q.msg); continue; }
+    const d = headDir(f), dx = d.x - base.x, dy = d.y - base.y;
+    dbg(`${pose.dir}  x ${dx.toFixed(3)}  y ${dy.toFixed(3)}  got ${buf.length}/${need}  real ${(f.real ?? 0).toFixed(2)}`);
+    if (Math.hypot(dx, dy) > TURN.max) { scanHint('Not quite so far'); continue; }
+    if (!pose.hit(dx, dy) || !f.embedding?.length) { scanHint(performance.now() - start > 4000 ? 'Turn your head a little more' : 'Turn your head, not just your eyes'); continue; }
+    scanHint('Hold it there'); $('#oval').classList.add('good');
+    buf.push({ emb: f.embedding, real: f.real ?? 1, live: f.live ?? 1 });
+    if (buf.length >= need) return buf;
+  }
+  return 'cancel';
+}
+
 async function runEnrol(first, last) {
   const ctl = { cancelled: false }; scanCtl = ctl;
   const existing = reenrolId ? empById(reenrolId) : null;
@@ -891,59 +946,31 @@ async function runEnrol(first, last) {
     const prep = await prepareScan(existing ? `Re-registering ${fullName(existing)}` : `Registering ${first} ${last}`, ctl);
     if (prep?.cancelled) return;
     if (prep?.error) { await showScanError(prep); return; }
-    enrolling = true; ringReset();
 
     // 1. Straight on: sets the centre point and the first two templates
-    scanMsg('Position your face in the circle');
+    showPose(0);
     const s1 = await captureFrames(ctl, a => Math.abs(a.yaw) < 0.25 && Math.abs(a.pitch) < 0.4, 4);
     if (s1 === 'cancel') return;
-    if (!s1) { await fail('Stand in good light, fill the circle with your face and look straight at the camera. Please try again.'); return; }
+    if (!s1) { await fail('Stand in good light with your face in the circle and look straight at the camera. Please try again.'); return; }
     const base = { x: avg(s1.map(f => f.dir.x)), y: avg(s1.map(f => f.dir.y)) };
     const samples = [meanEmbedding(s1.slice(0, 2).map(f => f.emb)), meanEmbedding(s1.slice(2).map(f => f.emb))];
     const liveFrames = [...s1];
-    $('#oval').classList.add('good');
+    await poseDone(0);
 
-    // 2. Move the head in a circle: ticks fill where the head points; a template is kept for each of 8 directions
-    scanMsg('Move your head slowly to complete the circle');
-    const MIN = 0.06, MAX = 0.45, SPREAD = 3;
-    const sectorBuf = Array.from({ length: 8 }, () => []);
-    const sectors = new Array(8).fill(null);
-    const start = performance.now();
-    let lastMove = performance.now();
-    while (!ctl.cancelled && performance.now() - start < 45000 && ringCount() < RING_N * 0.92) {
-      let res;
-      try { res = await human.detect(video); } catch { await wait(100); continue; }
-      await raf();
-      if (ctl.cancelled) break;
-      const f = res?.face?.[0];
-      if (!f) { scanHint('Keep your face in the circle'); continue; }
-      const q = assess(f);
-      if (!q.ok) { scanHint(q.msg === 'Centre your face in the oval' ? 'Keep your face in the circle' : q.msg); continue; }
-      const d = headDir(f), dx = d.x - base.x, dy = d.y - base.y, mag = Math.hypot(dx, dy);
-      dbg(`dir x ${dx.toFixed(3)}  y ${dy.toFixed(3)}  move ${mag.toFixed(3)}  ring ${ringCount()}/${RING_N}  real ${(f.real ?? 0).toFixed(2)}`);
-      if (mag > MAX) { scanHint('Smaller movements — keep looking towards the iPad'); continue; }
-      if (mag < MIN) { scanHint(performance.now() - lastMove > 2500 ? 'Like drawing a circle with your nose' : ''); continue; }
-      lastMove = performance.now(); scanHint('');
-      let deg = Math.atan2(dy, dx) * 180 / Math.PI; if (deg < 0) deg += 360;
-      const idx = Math.round(deg / (360 / RING_N));
-      for (let k = -SPREAD; k <= SPREAD; k++) ringSet(idx + k);
-      liveFrames.push({ real: f.real ?? 1, live: f.live ?? 1 });
-      const sec = Math.round(deg / 45) % 8;
-      if (!sectors[sec] && f.embedding?.length) {
-        sectorBuf[sec].push(f.embedding);
-        if (sectorBuf[sec].length >= 2) sectors[sec] = meanEmbedding(sectorBuf[sec]);
-      }
+    // 2. Follow the arrows: one template for each direction
+    for (let n = 1; n < POSES.length; n++) {
+      if (ctl.cancelled) return;
+      showPose(n);
+      const got = await captureTurn(ctl, POSES[n], base);
+      if (got === 'cancel') return;
+      if (!got) { await fail(`We couldn’t see your head turn ${POSES[n].dir}. Follow the arrow by turning your head a little, keeping your face in the circle. Please try again.`); return; }
+      samples.push(meanEmbedding(got.map(f => f.emb)));
+      liveFrames.push(...got);
+      await poseDone(n);
     }
     if (ctl.cancelled) return;
-    const got = sectors.filter(Boolean);
-    if (ringCount() < RING_N * 0.92 || got.length < 4) {
-      await fail('Move your head slowly in a full circle, like drawing a circle with your nose, keeping your face inside the circle. Please try again.');
-      return;
-    }
-    samples.push(...got);
-    await ringFinish();
     scanMsg('Face registered'); scanHint('');
-    await wait(600);
+    await wait(500);
 
     if (S.settings.liveness) {
       const real = avg(liveFrames.map(f => f.real)), live = avg(liveFrames.map(f => f.live));
@@ -979,7 +1006,7 @@ async function runEnrol(first, last) {
     try { await saveSettings(); } catch {}
     await showMsg({ icon: '✓', ok: true, title: existing ? 'Face re-registered' : `${fullName(emp)} added`, text: `Employee ID ${emp.id}. You can now sign in with your face.`, timeout: 4500 });
   } finally {
-    enrolling = false;
+    showPose(null);
     scanCtl = null; reenrolId = null;
     if (addReturn === 'admin') { showScreen('admin'); renderAdmin(); } else { showScreen('home'); renderHome(); }
     scheduleCamStop();
@@ -993,7 +1020,7 @@ function nextEmpId() {
   return 'E' + String(max + 1).padStart(3, '0');
 }
 
-/* ---------------- admin: records, employees, settings (all on this iPad) ---------------- */
+/* ---------------- admin: records, employees, settings (all on this device) ---------------- */
 const NOJOB = '__nojob__';
 let adminTab = 'records', adminIdleTimer = null;
 const view = { jobId: '', wc: '' };
@@ -1314,15 +1341,15 @@ function settingsHTML() {
     </div>
     <div class="bar-title">Security</div>
     <div class="setgrid">
-      <div class="setcard"><h3>Admin passkey</h3><p>Needed to open Admin. If it's forgotten, the app's data has to be cleared from Safari, so keep a note of it somewhere safe.</p>
+      <div class="setcard"><h3>Admin passkey</h3><p>Needed to open Admin. If it's forgotten, the app's data has to be cleared from the browser, so keep a note of it somewhere safe.</p>
         <button class="btn sm primary" id="sPinChange">Change passkey</button></div>
     </div>
     <div class="bar-title">Data</div>
     <div class="setgrid">
-      <div class="setcard"><h3>Backup</h3><p>Everything is stored only on this iPad. Download a backup regularly. It contains face templates, so keep it secure.</p>
+      <div class="setcard"><h3>Backup</h3><p>Everything is stored only on this device. Download a backup regularly. It contains face templates, so keep it secure.</p>
         <div class="row"><button class="btn sm primary" id="sBackup">Download backup</button><label class="btn sm">Restore backup<input type="file" id="sRestore" accept=".json,application/json" class="vh"></label></div></div>
       <div class="setcard"><h3>Storage</h3><p id="sStore">Checking…</p></div>
-      <div class="setcard"><h3>Delete all data</h3><p>Removes every employee, face template, job and sign-in record from this iPad.</p>
+      <div class="setcard"><h3>Delete all data</h3><p>Removes every employee, face template, job and sign-in record from this device.</p>
         <button class="btn sm dark" id="sWipe">Delete everything</button></div>
     </div>`;
 }
@@ -1389,7 +1416,7 @@ async function deleteEmployee(emp) {
   const recs = S.records.filter(r => r.empId === emp.id);
   const r = await modal({
     title: `Delete ${fullName(emp)}?`,
-    html: `<p style="margin-top:0;font-size:16px;line-height:1.5">This permanently removes ${esc(fullName(emp))} (${esc(emp.id)}) and their face templates from this iPad. It can’t be undone.</p>
+    html: `<p style="margin-top:0;font-size:16px;line-height:1.5">This permanently removes ${esc(fullName(emp))} (${esc(emp.id)}) and their face templates from this device. It can’t be undone.</p>
       ${recs.length ? `<p style="font-size:16px;line-height:1.5;margin-bottom:0">They have <b>${recs.length}</b> sign-in record${recs.length === 1 ? '' : 's'}. Keep them for your timesheets, or delete them too?</p>` : ''}`,
     buttons: recs.length
       ? [{ label: 'Cancel', value: 'cancel' }, { label: 'Delete with sign-ins', value: 'all', cls: 'dark' }, { label: 'Delete, keep sign-ins', value: 'keep', cls: 'primary' }]
@@ -1415,7 +1442,7 @@ async function deleteEmployee(emp) {
 }
 
 async function deactivate(emp) {
-  if (!(await confirmBox(`Deactivate ${fullName(emp)}?`, 'Their face templates will be deleted from this iPad and they won’t be able to sign in. Their attendance records are kept.', 'Deactivate', 'dark'))) return;
+  if (!(await confirmBox(`Deactivate ${fullName(emp)}?`, 'Their face templates will be deleted from this device and they won’t be able to sign in. Their attendance records are kept.', 'Deactivate', 'dark'))) return;
   emp.active = false; emp.samples = [];
   await DB.put('employees', emp);
   const open = openRecord(emp.id);
@@ -1456,7 +1483,7 @@ async function restoreBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { toast('That file isn’t a valid backup'); return; }
   if (data.app !== 'cgc-signin' || !Array.isArray(data.employees) || !Array.isArray(data.records)) { toast('That file isn’t a sign-in backup'); return; }
-  if (!(await confirmBox('Restore backup?', `This replaces everything on this iPad with the backup from ${new Date(data.exported).toLocaleString('en-GB')} (${data.employees.length} employees, ${data.records.length} records).`, 'Restore'))) return;
+  if (!(await confirmBox('Restore backup?', `This replaces everything on this device with the backup from ${new Date(data.exported).toLocaleString('en-GB')} (${data.employees.length} employees, ${data.records.length} records).`, 'Restore'))) return;
   await DB.clear('employees'); await DB.clear('records');
   for (const e of data.employees) await DB.put('employees', e);
   for (const r of data.records) await DB.put('records', r);
@@ -1466,7 +1493,7 @@ async function restoreBackup(file) {
 }
 
 async function wipeAll() {
-  if (!(await confirmBox('Delete everything?', 'Every employee, face template and attendance record on this iPad will be permanently deleted. Download a backup first if you need one.', 'Continue', 'dark'))) return;
+  if (!(await confirmBox('Delete everything?', 'Every employee, face template and attendance record on this device will be permanently deleted. Download a backup first if you need one.', 'Continue', 'dark'))) return;
   const r = await modal({
     title: 'Type DELETE to confirm',
     html: '<div class="field"><input name="c" autocomplete="off" autocapitalize="characters"></div>',
@@ -1510,14 +1537,65 @@ $('#addNext').onclick = async () => {
 $('#fFirst').addEventListener('keydown', e => { if (e.key === 'Enter') $('#fLast').focus(); });
 $('#fLast').addEventListener('keydown', e => { if (e.key === 'Enter') $('#addNext').click(); });
 
-let wakeLock = null;
+/* ---------------- always-on kiosk ---------------- */
+/* Screen: the browser drops the lock when the app is hidden or the battery is
+   low, so it's re-taken on return, on any tap, and every 30 seconds. */
+let wakeLock = null, wakeAsking = false;
 async function keepAwake() {
-  try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  if (wakeAsking || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  if (wakeLock && !wakeLock.released) return;
+  wakeAsking = true;
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  wakeAsking = false;
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { keepAwake(); autoSignOut(); }
   else { if (scanCtl) scanCtl.cancelled = true; stopCamera(); }
 });
+
+const isInstalled = () => ['fullscreen', 'standalone'].some(m => matchMedia(`(display-mode: ${m})`).matches) || navigator.standalone === true;
+const isIdle = () => currentScreen === 'home' && !busy && $('#modal').classList.contains('hidden');
+let lastTouch = Date.now();
+document.addEventListener('pointerdown', () => { lastTouch = Date.now(); keepAwake(); }, true);
+
+/* Once a night, between 3 and 4am and only while nobody is using it, restart the
+   app to clear memory and pick up any update. Records are already saved. */
+const bootedAt = Date.now();
+function nightlyRestart() {
+  if (new Date().getHours() !== 3 || Date.now() - bootedAt < 2 * 3600e3) return;
+  if (!isIdle() || Date.now() - lastTouch < 5 * 60e3 || !navigator.serviceWorker?.controller) return;
+  location.reload();
+}
+function kioskTick() {
+  keepAwake(); nightlyRestart();
+  if (!engineReady && navigator.onLine) loadEngine().catch(() => {});
+}
+window.addEventListener('online', () => loadEngine().catch(() => {}));
+
+/* Android's back button would close the app: stay put instead. */
+if (IS_ANDROID && isInstalled()) {
+  history.pushState({ kiosk: 1 }, '');
+  window.addEventListener('popstate', () => history.pushState({ kiosk: 1 }, ''));
+}
+
+/* Install button: shown only when the browser offers to install the app. */
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('#btnInstall').classList.toggle('hidden', isInstalled()); });
+window.addEventListener('appinstalled', () => { installPrompt = null; $('#btnInstall').classList.add('hidden'); toast('Installed — open it from the home screen', 5000); });
+$('#btnInstall').onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt(); await installPrompt.userChoice.catch(() => {});
+  installPrompt = null; $('#btnInstall').classList.add('hidden');
+};
+
+/* Offline start: sw.js keeps a copy of the app and the face recognition files. */
+async function saveForOffline() {
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    reg?.active?.postMessage('save-engine');
+  } catch {}
+}
+navigator.serviceWorker?.register('sw.js').catch(() => {});
 
 /* ---------------- start ---------------- */
 (async function init() {
@@ -1529,12 +1607,13 @@ document.addEventListener('visibilitychange', () => {
   } catch (e) {
     $('#engineStatus').textContent = 'Storage unavailable — records can’t be saved in this browser mode.';
   }
-  if (!S.settings.deviceId) { S.settings.deviceId = 'iPad-' + uid().slice(-6); try { await saveSettings(); } catch {} }
+  if (!S.settings.deviceId) { S.settings.deviceId = (IS_ANDROID ? 'Android-' : 'iPad-') + uid().slice(-6); try { await saveSettings(); } catch {} }
   try { await navigator.storage?.persist?.(); } catch {}
   document.body.classList.add('intro'); setTimeout(() => document.body.classList.remove('intro'), 900);
   renderHome(); tickClock();
   setInterval(tickClock, 1000);
   setInterval(autoSignOut, 30000);
+  setInterval(kioskTick, 30000);
   await autoSignOut();
   keepAwake();
   loadEngine().catch(() => {});
