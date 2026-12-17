@@ -89,6 +89,19 @@ button{font:inherit;cursor:pointer;border:0}
 .oval{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;transform:translate(-50%,-50%);
   border-radius:50%;box-shadow:0 0 0 9999px #fff;border:6px solid var(--tint2);transition:border-color 200ms ease}
 .oval.good{border-color:#4CC870}
+.ring{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;transform:translate(-50%,-50%);pointer-events:none}
+.ring i{position:absolute;top:0;width:50%;height:100%;overflow:hidden}
+.ring i:first-child{right:0}.ring i:last-child{left:0}
+.ring b{position:absolute;top:0;width:200%;height:100%;border-radius:50%;border:10px solid transparent;border-left-color:#4CC870;border-top-color:#4CC870;will-change:transform}
+.ring i:first-child b{right:0;transform:rotate(-45deg)}
+.ring i:last-child b{left:0;transform:rotate(135deg)}
+.seek{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;border-radius:50%;border:6px solid #4CC870;pointer-events:none;
+  transform:translate(-50%,-50%);animation:seek 1200ms var(--ease-in-out) infinite}
+.ring:not(.hidden) ~ .seek,.arrow:not(.hidden) ~ .seek{display:none}
+@keyframes seek{0%,100%{opacity:.15;transform:translate(-50%,-50%) scale(1)}50%{opacity:.9;transform:translate(-50%,-50%) scale(1.03)}}
+.oval.snap{animation:snap 260ms var(--ease-out)}
+@keyframes snap{0%{transform:translate(-50%,-50%) scale(1)}40%{transform:translate(-50%,-50%) scale(1.035)}100%{transform:translate(-50%,-50%) scale(1)}}
+.arrow.hold{animation:none}
 .arrow{position:absolute;left:50%;top:48%;width:var(--badge);height:var(--badge);margin:calc(var(--badge) / -2);border-radius:50%;
   background:var(--green);border:3px solid #fff;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 .arrow svg{width:62%;height:62%}
@@ -221,7 +234,7 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
 @keyframes draw{to{stroke-dashoffset:0}}
 @keyframes toastIn{from{opacity:0;transform:translate(-50%,16px)}to{opacity:1;transform:translate(-50%,0)}}
 @media (prefers-reduced-motion:reduce){
-  .arrow{animation:none!important}
+  .arrow,.oval.snap,.seek{animation:none!important}
   #scan.active .camwrap,#add.active .formcard,#admin.active .adminbody,.msgcard.enter,.msgcard.enter .msgicon,body.intro .big,.toast{animation-name:fadeIn}
   .big:active,.btn:active,.add:active,.adminbtn:active,.ghost:active,.tab:active,.msgbtns button:active,.modalcard,.modal.show .modalcard{transform:none}
   .dots span.now{transform:none}
@@ -268,7 +281,9 @@ body.intro .clockwrap{animation:fadeIn 360ms var(--ease-out) both}
   <div class="camwrap">
     <video id="video" playsinline muted autoplay></video>
     <div id="oval" class="oval"></div>
+    <div id="ring" class="ring hidden" aria-hidden="true"><i><b></b></i><i><b></b></i></div>
     <div id="arrow" class="arrow hidden" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path class="arrowpath" d="M24 41V8M10 21L24 7l14 14"/><path class="tickpath" d="M10 25l10 10 19-21"/></svg></div>
+    <div class="seek" aria-hidden="true"></div>
   </div>
   <div class="bar hidden"><div id="scanBar"></div></div>
   <div id="scanMsg" class="scanmsg">Starting camera…</div>
@@ -728,12 +743,12 @@ function moveSettings(st) {
 const camCanvas = document.createElement('canvas');
 const camCtx = camCanvas.getContext('2d', { alpha: false });
 // Searching the whole picture for a face is the slow part, so once one is found it's followed from
-// look to look, with a fresh search at least every 1.2 seconds (or as soon as it's lost).
+// look to look, with a fresh search at least every 3 seconds (or as soon as it's lost).
 const lookConfig = (width, height, live, fresh = false) => ({
   cacheSensitivity: fresh ? 0 : 1e9,   // fresh: search every time, for the steadier measurements the photo check needs
   filter: { width, height, equalization: anyOld() },
   face: {
-    detector: { skipFrames: 99, skipTime: 1200 },
+    detector: { skipFrames: 99, skipTime: 3000 },
     description: { enabled: anyOld(), skipFrames: 0, skipTime: 0 },
     antispoof: { enabled: live, skipFrames: 0, skipTime: 0 },
     liveness: { enabled: live, skipFrames: 0, skipTime: 0 },
@@ -770,7 +785,7 @@ async function look(live = false, fresh = false) {
   let res; const began = performance.now();
   try { res = await guarded(human.detect(camCanvas, lookConfig(w, h, live, fresh))); if (res?.error) throw new Error(res.error); badLooks = 0; lookMs = performance.now() - began; }
   catch (e) { if (e instanceof EngineFault || ++badLooks >= 5) throw new EngineFault(e.message); await wait(100); return { hint: '' }; }
-  await raf();
+  await wait(0);
   const faces = (res.face || []).filter(f => f.mesh?.length >= 468 && f.boxRaw).map(f => {
     const [x, y, bw, bh] = f.boxRaw;
     return { f, size: bw * cw / Math.min(cw, ch), area: bw * bh, cx: x + bw / 2, cy: y + bh / 2 };
@@ -788,13 +803,14 @@ async function look(live = false, fresh = false) {
   else if (face.score < 0.55) hint = 'Hold still';
   return { face, hint };
 }
-async function describe(face) {
-  face.light = drawChip(face.mesh);
-  const began = performance.now();
-  face.emb = await guarded(matcher(chipCanvas));
+async function describe(face) { face.light = drawChip(face.mesh); face.emb = await match(chipCanvas); return face; }
+async function match(canvas) {
+  const began = performance.now(), emb = await guarded(matcher(canvas));
   matchMs = performance.now() - began;
-  return face;
+  return emb;
 }
+// About how long a picture takes to check on this tablet, for timing the ring.
+const checkMs = () => Math.max(250, Math.min(matchMs || 400, 2500));
 const DARK = 38;
 const samePlace = (a, b) => !a || Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.3;
 
@@ -811,6 +827,30 @@ function restartEngine(then) {
 let scanCtl = null;
 const scanMsg = t => { $('#scanMsg').textContent = t; };
 const scanHint = t => { $('#scanHint').textContent = t || ''; };
+/* The "hold" ring: sweeps round the circle while a picture is being taken and checked.
+   It runs on the graphics side, so it stays smooth while the app is busy. */
+const ring = { from: 0, to: 0, began: 0, ms: 1, runs: [] };
+const ringAt = () => ring.from + (ring.to - ring.from) * Math.min(1, (performance.now() - ring.began) / ring.ms);
+function ringTo(to, ms) {
+  const from = $('#ring').classList.contains('hidden') ? 0 : ringAt();
+  if (to < from) return Promise.resolve();
+  Object.assign(ring, { from, to, began: performance.now(), ms: Math.max(1, ms) });
+  ring.runs.forEach(a => a.cancel());
+  $('#ring').classList.remove('hidden');
+  const right = p => `rotate(${-45 + 360 * Math.min(p, .5)}deg)`, left = p => `rotate(${135 + 360 * Math.max(p - .5, 0)}deg)`;
+  const mid = from < .5 && to > .5 ? [{ p: .5, offset: (.5 - from) / (to - from) }] : [];
+  const steps = [{ p: from, offset: 0 }, ...mid, { p: to, offset: 1 }];
+  const [r, l] = document.querySelectorAll('#ring b'), how = { duration: ring.ms, fill: 'forwards' };
+  ring.runs = [[r, right], [l, left]].map(([el, at]) => el.animate(steps.map(k => ({ transform: at(k.p), offset: k.offset })), how));
+  return wait(ms);
+}
+function ringClear() { ring.runs.forEach(a => a.cancel()); ring.runs = []; ring.from = ring.to = 0; $('#ring').classList.add('hidden'); }
+// Finishes the ring with a small pulse, like a photo being taken.
+async function ringDone() {
+  await ringTo(1, 90);
+  const o = $('#oval'); o.classList.remove('snap'); void o.offsetWidth; o.classList.add('good', 'snap');
+}
+
 // Guidance while scanning: a new message has to hold for a moment before it replaces the last, so it doesn't flicker.
 let guideNow = '', guideNext = '', guideSince = 0;
 function guide(msg, hint = '', now = false) {
@@ -822,13 +862,12 @@ function guide(msg, hint = '', now = false) {
   }
   guideNow = key; guideNext = ''; scanMsg(msg); scanHint(hint);
 }
-const scanProgress = p => $('#oval').classList.toggle('good', p > 0);
 const dbg = t => { const d = $('#debug'); d.classList.toggle('hidden', !S.settings.debug); if (S.settings.debug) d.textContent = t && `${t}  look ${lookMs.toFixed(0)}ms  match ${matchMs.toFixed(0)}ms`; };
 
 async function prepareScan(title, ctl) {
   showScreen('scan');
   $('#scanTitle').textContent = title;
-  showPose(null); $('#oval').classList.remove('good');
+  showPose(null);
   scanMsg('Starting camera…'); scanHint(''); dbg('');
   try { await startCamera(); }
   catch (e) { return { error: 'camera', detail: e }; }
@@ -855,52 +894,56 @@ async function showScanError(r) {
   }
 }
 
-/* identify: combines several looks, so one blurred or missed frame doesn't start it again */
+/* identify: combines several looks, so one blurred or missed frame doesn't start it again.
+   The circle pulses until a face is found, then the ring sweeps while it's matched. */
 async function identify(ctl, skip) {
   const st = S.settings, start = performance.now();
-  let pool = [], last = null, gone = 0, good = 0, firstGood = 0;
+  let pool = [], lives = [], known = null, last = null, gone = 0, good = 0, firstGood = 0;
+  const restart = () => { pool = []; lives = []; known = null; ringClear(); $('#oval').classList.remove('good'); };
   guide('Look at the camera', '', true);
   while (!ctl.cancelled) {
     const t = performance.now();
-    if (good >= 10 && t - firstGood > 7000) return { timeout: true, seen: true };
+    if (!known && good >= 10 && t - firstGood > 7000) return { timeout: true, seen: true };
     if (t - start > 20000) return { timeout: true, seen: good >= 4 };
-    const checked = pool.filter(p => p.live !== undefined);
-    const unsure = checked.length && (avg(checked.map(p => p.real ?? 0)) < st.realMin || avg(checked.map(p => p.live ?? 0)) < st.liveMin);
-    const v = await look(st.liveness && (checked.length < 2 || unsure));
+    const live = st.liveness && !looksReal(lives);
+    const v = await look(live);
     if (ctl.cancelled) break;
     const f = v.face;
     if (!f || v.hint) {
-      if (v.crowd || (!f && ++gone >= 2)) { pool = []; last = null; scanProgress(0); }
+      if (v.crowd || (!f && ++gone >= 2)) { restart(); last = null; }
       if (v.hint) guide(v.hint, v.crowd ? 'Ask the other person to step back' : '');
       continue;
     }
     gone = 0;
-    if (!samePlace(last, f)) pool = [];
+    if (!samePlace(last, f)) restart();
     last = f;
     if (Math.abs(f.a.yaw) > 0.5 || Math.abs(f.a.pitch) > 0.55) { guide('Look straight at the camera'); continue; }
-    await describe(f);
-    if (ctl.cancelled) break;
-    good++; firstGood ||= performance.now();
-    pool.push(f); if (pool.length > Math.max(5, st.frames)) pool.shift();
+    if (live) lives.push({ real: f.real, live: f.live });
 
-    const m = decide(pool, skip);
-    dbg(`best: ${m.top ? fullName(m.top.emp) + ' ' + m.top.score.toFixed(2) : '-'}  next: ${m.second ? m.second.score.toFixed(2) : '-'}  frames: ${m.votes}/${m.need}  light: ${f.light.toFixed(0)}  real: ${(f.real ?? 0).toFixed(2)}  live: ${(f.live ?? 0).toFixed(2)}`);
-    scanProgress(m.likely ? 1 : 0);
-    guide('Hold still…', f.light < DARK ? 'It’s a bit dark — turn towards the light' : good > 5 && !m.likely ? 'Take off safety glasses or a hood if you can' : '');
-    if (!m.ok) continue;
-
-    if (st.liveness) {
-      const L = pool.filter(p => p.live !== undefined);
-      if (L.length < 2) continue;
-      if (avg(L.map(p => p.real ?? 0)) < st.realMin || avg(L.map(p => p.live ?? 0)) < st.liveMin) {
-        if (L.length < 4) continue;
-        // Not sure it's a real face: a quick head turn settles it, instead of turning a real person away.
-        const turned = await turnCheck(ctl, pool);
-        if (turned === 'cancel') break;
-        if (!turned) return { spoof: true };
-      }
+    if (!known) {
+      if (!pool.length) guide('Hold still…', '', true);
+      ringTo(1 - 0.2 * 0.6 ** Math.min(pool.length, 5), checkMs());
+      await describe(f);
+      if (ctl.cancelled) break;
+      good++; firstGood ||= performance.now();
+      pool.push(f); if (pool.length > Math.max(5, st.frames)) pool.shift();
+      const m = decide(pool, skip), L = lives[lives.length - 1];
+      dbg(`best: ${m.top ? fullName(m.top.emp) + ' ' + m.top.score.toFixed(2) : '-'}  next: ${m.second ? m.second.score.toFixed(2) : '-'}  frames: ${m.votes}/${m.need}  light: ${f.light.toFixed(0)}  real: ${(L?.real ?? 0).toFixed(2)}  live: ${(L?.live ?? 0).toFixed(2)}`);
+      guide('Hold still…', f.light < DARK ? 'It’s a bit dark — turn towards the light' : good > 5 && !m.likely ? 'Take off safety glasses or a hood if you can' : '');
+      if (!m.ok) continue;
+      known = m;
     }
-    return { emp: m.top.emp, score: m.top.score, old: m.old, emb: meanEmbedding(pool.map(p => p.emb)), embs: pool.map(p => p.emb) };
+
+    if (st.liveness && !looksReal(lives)) {
+      ringTo(0.95, 700);
+      if (lives.length < 4) continue;
+      // Not sure it's a real face: a quick head turn settles it, instead of turning a real person away.
+      const turned = await turnCheck(ctl, pool);
+      if (turned === 'cancel') break;
+      if (!turned) return { spoof: true };
+    }
+    await ringDone();
+    return { emp: known.top.emp, score: known.top.score, old: known.old, emb: meanEmbedding(pool.map(p => p.emb)), embs: pool.map(p => p.emb) };
   }
   return { cancelled: true };
 }
@@ -916,7 +959,7 @@ function decide(pool, skip) {
     const votes = list.filter(p => rankPeople(p[key], skip).top?.emp.id === top.emp.id).length;
     const likely = top.score >= threshold && gap >= margin;
     const sure = key === 'emb' && top.score >= threshold + 0.08 && gap >= margin + 0.05;
-    const need = sure ? 2 : st.frames;
+    const need = sure ? 1 : st.frames;   // one clear look is enough; anything less certain takes more
     return { top, second, votes, need, likely, ok: likely && votes >= need && votes * 2 > list.length };
   };
   const a = judge('emb', st.threshold, st.margin);
@@ -1062,6 +1105,11 @@ function openAdd(returnTo = 'home', emp = null) {
   $('#addErr').textContent = '';
   showScreen('add');
   if (!emp) setTimeout(() => $('#fFirst').focus(), 100);
+  readyCamera();
+}
+// Switches the camera on while the name is being typed, so there's no wait (only once it's been allowed). Nothing is read from it until they agree.
+async function readyCamera() {
+  try { if ((await navigator.permissions.query({ name: 'camera' })).state === 'granted') { await startCamera(); if (currentScreen === 'add') scheduleCamStop(); } } catch {}
 }
 
 /* ---------- registration steps: straight, then follow the arrows ---------- */
@@ -1077,7 +1125,7 @@ const POSES = [
 // n = step number, or null to clear the arrow and the step dots
 function showPose(n) {
   const dir = n === null ? null : POSES[n].dir;
-  $('#arrow').className = 'arrow ' + (dir || 'hidden');
+  $('#arrow').className = 'arrow ' + (dir || 'hidden'); ringClear();
   $('#oval').classList.remove('good');
   const dots = $('#poseDots'); dots.classList.toggle('hidden', n === null);
   if (n === null) return;
@@ -1085,9 +1133,10 @@ function showPose(n) {
   scanMsg(POSES[n].text); scanHint(dir ? 'Just a little — keep your eyes on the screen' : '');
 }
 async function poseDone(n) {
-  $('#arrow').classList.add('ok'); $('#oval').classList.add('good');
+  await ringDone();
+  $('#arrow').classList.add('ok');
   $('#poseDots').children[n].className = 'done'; scanHint('');
-  if (n === 0) await wait(150);
+  await wait(220);
 }
 
 // Where the head is pointing, in screen terms (mirrored preview): x right, y down.
@@ -1105,32 +1154,40 @@ function headDir(f) {
   return { x: a.yaw * 0.35, y: -a.pitch * 0.35 };
 }
 
-async function captureFrames(ctl, test, need = 3, timeoutMs = 25000) {
-  const start = performance.now(); let buf = [], last = null, gone = 0;
+// The straight-on picture. The ring sweeps while it's being worked out.
+async function captureStraight(ctl, timeoutMs = 25000) {
+  const st = S.settings, start = performance.now(); let got = null, lives = [], last = null, gone = 0;
+  const restart = () => { got = null; lives = []; ringClear(); scanMsg(POSES[0].text); };
   while (!ctl.cancelled) {
     if (performance.now() - start > timeoutMs) return null;
-    const { face: f, hint } = await look(S.settings.liveness);
+    const { face: f, hint } = await look(st.liveness);
     if (ctl.cancelled) break;
-    if (!f) { if (++gone >= 2) buf = []; if (hint) scanHint(hint); continue; }
+    if (!f) { if (++gone >= 2) restart(); if (hint) scanHint(hint); continue; }
     gone = 0;
-    if (!samePlace(last, f)) buf = [];
+    if (!samePlace(last, f)) restart();
     last = f;
     if (hint) { scanHint(hint); continue; }
-    if (f.size < 0.22) { scanHint('Move closer'); continue; }
-    if (!test(f.a)) { scanHint('Look straight at the camera'); continue; }
-    await describe(f);
-    dbg(`yaw ${f.a.yaw.toFixed(2)}  pitch ${f.a.pitch.toFixed(2)}  light ${f.light.toFixed(0)}  real ${(f.real ?? 0).toFixed(2)}  live ${(f.live ?? 0).toFixed(2)}`);
-    if (f.light < DARK) { scanHint('It’s too dark to register — turn towards the light'); continue; }
-    scanHint('Hold still');
-    buf.push(f);
-    if (buf.length >= need) return buf;
+    if (!got) {
+      if (f.size < 0.22) { scanHint('Move closer'); continue; }
+      if (Math.abs(f.a.yaw) > 0.25 || Math.abs(f.a.pitch) > 0.4) { scanHint('Look straight at the camera'); continue; }
+      scanMsg('Hold it there…'); scanHint('');
+      ringTo(0.9, checkMs());
+      await describe(f);
+      dbg(`yaw ${f.a.yaw.toFixed(2)}  pitch ${f.a.pitch.toFixed(2)}  light ${f.light.toFixed(0)}`);
+      if (f.light < DARK) { restart(); scanHint('It’s too dark to register — turn towards the light'); continue; }
+      got = f;
+    }
+    lives.push({ real: f.real, live: f.live });
+    if (!st.liveness || looksReal(lives) || lives.length >= 4) return { face: got, lives };
+    ringTo(0.95, 700);
   }
   return 'cancel';
 }
+const looksReal = list => list.length > 0 && avg(list.map(f => f.real ?? 0)) >= S.settings.realMin && avg(list.map(f => f.live ?? 0)) >= S.settings.liveMin;
 
 // Waits for a slight turn the way the arrow points. Registering takes the first look that shows it,
 // so there's nothing to hold. check: the stricter photo check, which needs two looks.
-async function captureTurn(ctl, pose, base, { check = false, timeoutMs = 7000 } = {}) {
+async function captureTurn(ctl, pose, base, { check = false, timeoutMs = 7000, spare = null } = {}) {
   const start = performance.now(); let seen = 0;
   while (!ctl.cancelled) {
     if (performance.now() - start > timeoutMs) return null;
@@ -1140,11 +1197,14 @@ async function captureTurn(ctl, pose, base, { check = false, timeoutMs = 7000 } 
     const dx = f.dir.x - base.x, dy = f.dir.y - base.y;
     dbg(`${pose.dir}  x ${dx.toFixed(3)}  y ${dy.toFixed(3)}`);
     if (Math.hypot(dx, dy) > TURN.max) { scanHint('Not so far'); continue; }
-    if (!pose.hit(dx, dy, check ? TURN.strict : 1)) { seen = 0; scanHint(check ? 'Turn your head a little' : 'Just a little — keep your eyes on the screen'); continue; }
-    $('#oval').classList.add('good');
-    if (check) { if (++seen < 2) continue; return f; }
-    $('#arrow').classList.add('ok');   // show it's done straight away, then finish working on the picture
-    await Promise.all([describe(f), wait(300)]);
+    if (!pose.hit(dx, dy, check ? TURN.strict : 1)) {
+      seen = 0;
+      if (spare && Math.hypot(dx, dy) < TURN.up) { drawChip(f.mesh); spare.getContext('2d').drawImage(chipCanvas, 0, 0); spare.used = true; }   // still facing forward: keep a second straight picture
+      scanHint(check ? 'Turn your head a little' : 'Just a little — keep your eyes on the screen'); continue; }
+    if (check) { ringTo(0.8, lookMs); if (++seen < 2) continue; return f; }
+    $('#arrow').classList.add('hold');
+    scanMsg('Hold it there…'); scanHint('');
+    await Promise.all([describe(f), ringTo(0.92, checkMs())]);
     return f;
   }
   return 'cancel';
@@ -1161,11 +1221,11 @@ async function runEnrol(first, last) {
 
     // 1. Straight on: sets the centre point and the first two templates
     showPose(0);
-    const s1 = await captureFrames(ctl, a => Math.abs(a.yaw) < 0.25 && Math.abs(a.pitch) < 0.4, 2);
+    const s1 = await captureStraight(ctl);
     if (s1 === 'cancel') return;
     if (!s1) { await fail('Stand in good light with your face in the circle and look straight at the camera. Please try again.'); return; }
-    const base = { x: avg(s1.map(f => f.dir.x)), y: avg(s1.map(f => f.dir.y)) };
-    const samples = [meanEmbedding(s1.map(f => f.emb)), s1[s1.length - 1].emb];
+    const base = s1.face.dir, samples = [s1.face.emb];
+    const spare = document.createElement('canvas'); spare.width = spare.height = 150;
     await poseDone(0);
 
     // 2. Follow the arrows: one template for each direction. If a turn isn't picked up it moves on
@@ -1174,7 +1234,7 @@ async function runEnrol(first, last) {
     for (let n = 1; n < POSES.length; n++) {
       if (ctl.cancelled) return;
       showPose(n);
-      const got = await captureTurn(ctl, POSES[n], base);
+      const got = await captureTurn(ctl, POSES[n], base, { spare: n === 1 ? spare : null });
       if (got === 'cancel') return;
       if (!got) continue;
       turns++; samples.push(got.emb);
@@ -1184,8 +1244,7 @@ async function runEnrol(first, last) {
     if (ctl.cancelled) return;
 
     if (S.settings.liveness) {
-      const real = avg(s1.map(f => f.real ?? 0)), live = avg(s1.map(f => f.live ?? 0));
-      if (real < S.settings.realMin || live < S.settings.liveMin) {
+      if (!looksReal(s1.lives)) {
         await showMsg({ icon: '!', title: 'Face check failed', text: 'Registration needs a real face in front of the camera — not a photo or screen. Please try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
         return;
       }
@@ -1196,8 +1255,7 @@ async function runEnrol(first, last) {
     const me = new Set(existing ? [existing.id] : []);
     let { top } = rankPeople(front, me);
     if (!top || top.score < S.settings.threshold) {
-      const olds = s1.map(f => f.old).filter(Boolean);
-      top = olds.length ? rankPeople(meanEmbedding(olds), me).top : null;
+      top = s1.face.old ? rankPeople(s1.face.old, me).top : null;
       if (top && top.score < S.settings.oldMatch.threshold) top = null;
     }
     if (top) {
@@ -1221,6 +1279,7 @@ async function runEnrol(first, last) {
     }
     await DB.put('employees', emp);
     try { await saveSettings(); } catch {}
+    if (spare.used) match(spare).then(e => { emp.samples.push({ e, src: 'enrol', t: Date.now() }); return DB.put('employees', emp); }).catch(() => {});   // a second straight-on picture, worked out while the message shows
     await showMsg({ icon: '✓', ok: true, title: existing ? 'Face re-registered' : `${fullName(emp)} added`, text: `Operative ID ${emp.id}. You can now sign in with your face.`, timeout: 4500 });
   } catch (e) {
     if (!(e instanceof EngineFault)) throw e;
@@ -1550,7 +1609,7 @@ function settingsHTML() {
         <input type="range" id="sThr" min="0.40" max="0.85" step="0.01" value="${st.threshold}"><div class="valline" id="sThrV">${st.threshold.toFixed(2)}</div></div>
       <div class="setcard"><h3>Lookalike margin</h3><p>How far ahead the best match must be of the next person. Default 0.05.</p>
         <input type="range" id="sMar" min="0" max="0.2" step="0.01" value="${st.margin}"><div class="valline" id="sMarV">${st.margin.toFixed(2)}</div></div>
-      <div class="setcard"><h3>Frames to confirm</h3><p>Matching looks needed before accepting. A very clear match needs 2. Default 3.</p>
+      <div class="setcard"><h3>Frames to confirm</h3><p>Matching looks needed before accepting. A very clear match only needs 1. Default 3.</p>
         <input type="range" id="sFrames" min="2" max="8" step="1" value="${st.frames}"><div class="valline" id="sFramesV">${st.frames}</div></div>
       <div class="setcard"><h3>Photo and screen check</h3><p>Anti-spoofing and liveness checks to block photos or videos held up to the camera. If it isn’t sure, it asks the person to turn their head.</p>
         <label class="toggle"><input type="checkbox" id="sLive" ${st.liveness ? 'checked' : ''}> On</label>
