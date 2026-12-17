@@ -84,11 +84,11 @@ button{font:inherit;cursor:pointer;border:0}
 .scanhead{display:flex;justify-content:space-between;align-items:center;padding:4px 4px 12px}
 .scantitle{font-size:24px;font-weight:700}
 .ghost{background:var(--tint);color:var(--ink);border:2px solid var(--border);border-radius:12px;padding:12px 22px;font-size:18px;font-weight:600}
-.camwrap{position:relative;flex:1;border-radius:24px;overflow:hidden;background:#000}
+.camwrap{position:relative;flex:1;overflow:hidden;background:var(--white)}
 #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
 .oval{position:absolute;left:50%;top:48%;width:var(--circle);aspect-ratio:1/1;transform:translate(-50%,-50%);
-  border-radius:50%;box-shadow:0 0 0 9999px rgba(0,0,0,.55);border:3px solid rgba(255,255,255,.35);transition:border-color 200ms ease}
-.oval.good{border-color:#4CC870;border-width:6px}
+  border-radius:50%;box-shadow:0 0 0 9999px #fff;border:6px solid var(--tint2);transition:border-color 200ms ease}
+.oval.good{border-color:#4CC870}
 .arrow{position:absolute;left:50%;top:48%;width:var(--badge);height:var(--badge);margin:calc(var(--badge) / -2);border-radius:50%;
   background:var(--green);border:3px solid #fff;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 .arrow svg{width:62%;height:62%}
@@ -348,11 +348,11 @@ const HCONFIG = {
   filter: { enabled: true, equalization: true, flip: false },
   face: {
     enabled: true,
-    detector: { rotation: true, maxDetected: 1, minConfidence: 0.4, return: false },
+    detector: { rotation: true, maxDetected: 3, minConfidence: 0.4, return: false },
     mesh: { enabled: true },
     attention: { enabled: false },
     iris: { enabled: false },
-    description: { enabled: true },
+    description: { enabled: false },   // old matcher: only switched on for people not yet moved over
     emotion: { enabled: false },
     antispoof: { enabled: true },
     liveness: { enabled: true },
@@ -382,8 +382,10 @@ const DEFAULTS = {
   jobId: '', jobName: '', jobNumber: '',   // current job, shown on the kiosk
   localJobs: [],
   deviceId: '',
+  model: '', oldMatch: null,   // which matcher the strictness settings belong to
 };
 const MAX_LEARNED = 10;
+const MODEL = 'face-v1';      // face matching network, see models/
 const IS_ANDROID = /android/i.test(navigator.userAgent);
 
 /* ---------------- helpers ---------------- */
@@ -606,7 +608,11 @@ function loadEngine() {
     const Human = mod.Human || mod.default;
     human = new Human(HCONFIG);
     await human.load();
-    await human.warmup();
+    matcher = await loadMatcher(human.tf);
+    // run everything once at the size the camera will use, so the first person doesn't wait for it
+    const tall = innerHeight > innerWidth;
+    await human.warmup(lookConfig(tall ? 480 : 640, tall ? 640 : 480, true));
+    await matcher(chipCanvas);
     engineReady = true;
     $('#engineStatus').textContent = '';
     saveForOffline();
@@ -619,48 +625,189 @@ function loadEngine() {
   return enginePromise;
 }
 
-function cosine(a, b) {
-  let dot = 0, na = 0, nb = 0;
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
-  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+/* ---------------- face matching ---------------- */
+/* Each face is straightened to a standard 150px picture using the eyes, nose and
+   mouth, then turned into 128 numbers. The same person gives numbers close together. */
+let matcher = null;
+const chipCanvas = document.createElement('canvas'); chipCanvas.width = chipCanvas.height = 150;
+const chipCtx = chipCanvas.getContext('2d');
+const tinyCanvas = document.createElement('canvas'); tinyCanvas.width = tinyCanvas.height = 16;
+const tinyCtx = tinyCanvas.getContext('2d', { willReadFrequently: true });
+
+async function loadMatcher(tf) {
+  const get = async f => { const r = await fetch(`models/${MODEL}.${f}`); if (!r.ok) throw new Error('matcher not found'); return f === 'json' ? r.json() : r.arrayBuffer(); };
+  const [man, buf] = await Promise.all([get('json'), get('bin')]);
+  const W = {}; let at = 0;
+  for (const w of man[0].weights) {
+    const n = w.shape.reduce((a, b) => a * b, 1), q = w.quantization, v = new Float32Array(n);
+    if (q) { const b = new Uint8Array(buf, at, n); for (let i = 0; i < n; i++) v[i] = b[i] * q.scale + q.min; at += n; }
+    else { v.set(new Float32Array(buf.slice(at, at + 4 * n))); at += 4 * n; }
+    W[w.name] = tf.tensor(v, w.shape);
+  }
+  const layer = (x, n, stride, relu, pad) => {
+    let y = tf.add(tf.conv2d(x, W[n + '/conv/filters'], stride, pad), W[n + '/conv/bias']);
+    y = tf.add(tf.mul(y, W[n + '/scale/weights']), W[n + '/scale/biases']);
+    return relu ? tf.relu(y) : y;
+  };
+  const block = (x, n) => tf.relu(tf.add(layer(layer(x, n + '/conv1', 1, true, 'same'), n + '/conv2', 1, false, 'same'), x));
+  const down = (x, n) => {
+    let y = layer(layer(x, n + '/conv1', 2, true, 'valid'), n + '/conv2', 1, false, 'same');
+    let p = tf.avgPool(x, 2, 2, 'valid');
+    if (p.shape[1] !== y.shape[1]) y = tf.pad(y, [[0, 0], [0, 1], [0, 1], [0, 0]]);
+    if (p.shape[3] !== y.shape[3]) p = tf.concat([p, tf.zeros(p.shape)], 3);
+    return tf.relu(tf.add(p, y));
+  };
+  return async canvas => {
+    const out = tf.tidy(() => {
+      const x = tf.expandDims(tf.cast(tf.browser.fromPixels(canvas), 'float32'), 0);
+      let y = tf.div(tf.sub(x, tf.tensor1d([122.782, 117.001, 104.298])), 255);
+      y = tf.maxPool(layer(y, 'conv32_down', 2, true, 'valid'), 3, 2, 'valid');
+      for (const n of ['conv32_1', 'conv32_2', 'conv32_3']) y = block(y, n);
+      y = down(y, 'conv64_down'); for (const n of ['conv64_1', 'conv64_2', 'conv64_3']) y = block(y, n);
+      y = down(y, 'conv128_down'); for (const n of ['conv128_1', 'conv128_2']) y = block(y, n);
+      y = down(y, 'conv256_down'); for (const n of ['conv256_1', 'conv256_2']) y = block(y, n);
+      y = down(y, 'conv256_down_out');
+      return tf.matMul(tf.mean(y, [1, 2]), W.fc);
+    });
+    const v = Array.from(await out.data()); out.dispose();
+    return v;
+  };
 }
-const similarity = (a, b) => (human?.match?.similarity ? human.match.similarity(a, b) : cosine(a, b));
+
+// eye corners, under the nose, mouth corners -> where they sit in the standard picture
+const ANCHORS = [[33, .121737, .216423], [133, .334606, .231733], [362, .645647, .231733], [263, .858516, .216423],
+  [2, .490127, .628106], [61, .254149, .780233], [291, .726104, .780233]].map(([i, x, y]) => [i, (x + .25) / 1.5 * 150, (y + .25) / 1.5 * 150]);
+function drawChip(mesh) {
+  const n = ANCHORS.length; let sx = 0, sy = 0, tx = 0, ty = 0, a = 0, b = 0, d = 0;
+  for (const [i, u, v] of ANCHORS) { sx += mesh[i][0] / n; sy += mesh[i][1] / n; tx += u / n; ty += v / n; }
+  for (const [i, u, v] of ANCHORS) {
+    const x = mesh[i][0] - sx, y = mesh[i][1] - sy;
+    a += x * (u - tx) + y * (v - ty); b += x * (v - ty) - y * (u - tx); d += x * x + y * y;
+  }
+  a /= d; b /= d;
+  chipCtx.setTransform(1, 0, 0, 1, 0, 0); chipCtx.clearRect(0, 0, 150, 150);
+  chipCtx.imageSmoothingQuality = 'high';
+  chipCtx.setTransform(a, b, -b, a, tx - a * sx + b * sy, ty - b * sx - a * sy);
+  chipCtx.drawImage(camCanvas, 0, 0);
+  tinyCtx.drawImage(chipCanvas, 30, 30, 90, 90, 0, 0, 16, 16);
+  const px = tinyCtx.getImageData(0, 0, 16, 16).data; let sum = 0;
+  for (let i = 0; i < px.length; i += 4) sum += .299 * px[i] + .587 * px[i + 1] + .114 * px[i + 2];
+  return sum / 256;   // brightness of the face, 0-255
+}
+
+const isOld = s => s.e.length > 128;                                   // template made by the previous matcher
+const needsMove = e => e.active && e.samples?.length && e.samples.every(isOld);
+const anyOld = () => S.employees.some(needsMove);
+function similarity(a, b) { let d = 0; for (let i = 0; i < a.length; i++) d += (a[i] - b[i]) ** 2; return Math.max(0, 1 - Math.sqrt(d)); }
 function meanEmbedding(list) {
   const n = list[0].length, out = new Array(n).fill(0);
   for (const e of list) for (let i = 0; i < n; i++) out[i] += e[i];
   return out.map(v => v / list.length);
 }
-
-function rankPeople(emb, exceptId = null) {
-  const scores = [];
+// skip: Set of employee ids to leave out
+function rankPeople(emb, skip = new Set()) {
+  const old = emb.length > 128, scores = [];
   for (const e of S.employees) {
-    if (!e.active || !e.samples?.length || e.id === exceptId) continue;
-    let best = 0;
-    for (const s of e.samples) { const v = similarity(emb, s.e); if (v > best) best = v; }
-    scores.push({ emp: e, score: best });
+    if (!e.active || !e.samples?.length || skip.has(e.id) || (old && !needsMove(e))) continue;
+    let best = -1;
+    for (const s of e.samples) if (s.e.length === emb.length) { const v = old ? human.match.similarity(emb, s.e) : similarity(emb, s.e); if (v > best) best = v; }
+    if (best >= 0) scores.push({ emp: e, score: best });
   }
   scores.sort((a, b) => b.score - a.score);
   return { top: scores[0] || null, second: scores[1] || null };
 }
+// The strictness settings were tuned for the old matcher: start the new one from its own defaults.
+function moveSettings(st) {
+  if (st.model !== MODEL) { st.oldMatch = { threshold: st.threshold, margin: st.margin }; st.threshold = DEFAULTS.threshold; st.margin = DEFAULTS.margin; st.model = MODEL; }
+  return st;
+}
 
-function assess(f) {
-  const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
-  const [x, y, w, h] = f.box || [0, 0, 0, 0];
-  const size = w / Math.min(vw, vh);
-  const cx = (x + w / 2) / vw, cy = (y + h / 2) / vh;
-  if (size < 0.22) return { ok: false, msg: 'Move closer' };
-  if (size > 0.85) return { ok: false, msg: 'Move back a little' };
-  if (Math.abs(cx - 0.5) > 0.2 || Math.abs(cy - 0.5) > 0.25) return { ok: false, msg: 'Centre your face in the circle' };
-  if ((f.faceScore ?? f.score ?? 1) < 0.55) return { ok: false, msg: 'Hold still' };
-  const a = f.rotation?.angle || { yaw: 0, pitch: 0, roll: 0 };
-  return { ok: true, a };
+/* ---------------- one look at the camera ---------------- */
+const camCanvas = document.createElement('canvas');
+const camCtx = camCanvas.getContext('2d', { alpha: false });
+const lookConfig = (width, height, live) => ({
+  filter: { width, height },
+  face: { description: { enabled: anyOld() }, antispoof: { enabled: live }, liveness: { enabled: live } },
+});
+
+class EngineFault extends Error {}
+let engineLost = false, badLooks = 0;
+window.addEventListener('error', e => { if (/context lost/i.test(e.message || '')) engineLost = true; });
+const gpuLost = () => { try { return engineLost || !!human?.tf?.backend?.()?.gpgpu?.gl?.isContextLost?.(); } catch { return engineLost; } };
+// The engine never answers if the tablet's graphics drop out, so never wait on it for ever.
+async function guarded(job) {
+  let timer, poll;
+  try {
+    return await Promise.race([job, new Promise((_, rej) => {
+      timer = setTimeout(() => rej(new EngineFault('slow')), 15000);
+      poll = setInterval(() => { if (gpuLost()) rej(new EngineFault('lost')); }, 250);
+    })]);
+  } finally { clearTimeout(timer); clearInterval(poll); }
+}
+
+/* Finds the person standing at the screen. Returns { face } or { hint }.
+   face: box in shares of the picture, mesh in camCanvas pixels, dir, angle, real/live. */
+async function look(live = false) {
+  if (gpuLost()) throw new EngineFault('lost');
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || video.readyState < 2) { await wait(60); return { hint: '' }; }
+  const k = Math.min(1, 1280 / Math.max(vw, vh)), cw = Math.round(vw * k), ch = Math.round(vh * k);
+  if (camCanvas.width !== cw || camCanvas.height !== ch) { camCanvas.width = cw; camCanvas.height = ch; }
+  camCtx.drawImage(video, 0, 0, cw, ch);
+  const r = 640 / Math.max(cw, ch), w = Math.round(cw * r), h = Math.round(ch * r);
+  let res;
+  try { res = await guarded(human.detect(camCanvas, lookConfig(w, h, live))); if (res?.error) throw new Error(res.error); badLooks = 0; }
+  catch (e) { if (e instanceof EngineFault || ++badLooks >= 5) throw new EngineFault(e.message); await wait(100); return { hint: '' }; }
+  await raf();
+  const faces = (res.face || []).filter(f => f.mesh?.length >= 468 && f.boxRaw).map(f => {
+    const [x, y, bw, bh] = f.boxRaw;
+    return { f, size: bw * cw / Math.min(cw, ch), area: bw * bh, cx: x + bw / 2, cy: y + bh / 2 };
+  }).sort((a, b) => b.area - a.area);
+  if (!faces.length) return { hint: 'Look at the camera' };
+  const m = faces[0];   // the nearest person; anyone behind is ignored
+  if (faces[1] && faces[1].area > m.area * 0.7 && m.size > 0.18) return { hint: 'One person at a time', crowd: true };
+  const a = m.f.rotation?.angle || { yaw: 0, pitch: 0, roll: 0 };
+  const face = { size: m.size, cx: m.cx, cy: m.cy, score: m.f.faceScore ?? m.f.score ?? 1, a, dir: headDir(m.f),
+    mesh: m.f.mesh.map(p => [p[0] / r, p[1] / r]), real: m.f.real, live: m.f.live, old: m.f.embedding?.length ? Array.from(m.f.embedding) : null };
+  let hint = '';
+  if (m.size < 0.18) hint = 'Move closer';
+  else if (m.size > 0.85) hint = 'Move back a little';
+  else if (Math.abs(m.cx - 0.5) > 0.3 || Math.abs(m.cy - 0.5) > 0.32) hint = 'Centre your face in the circle';
+  else if (face.score < 0.55) hint = 'Hold still';
+  return { face, hint };
+}
+async function describe(face) {
+  face.light = drawChip(face.mesh);
+  face.emb = await guarded(matcher(chipCanvas));
+  return face;
+}
+const DARK = 38;
+const samePlace = (a, b) => !a || Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.3;
+
+/* If the graphics do drop out, reload the app and carry straight on with what the person was doing. */
+function restartEngine(then) {
+  let last = 0; try { last = +sessionStorage.getItem('restarted') || 0; } catch {}
+  if (Date.now() - last < 60000) return false;
+  try { sessionStorage.setItem('restarted', Date.now()); if (then) sessionStorage.setItem('then', JSON.stringify(then)); } catch { return false; }
+  location.reload();
+  return true;
 }
 
 /* ---------------- scan UI ---------------- */
 let scanCtl = null;
 const scanMsg = t => { $('#scanMsg').textContent = t; };
 const scanHint = t => { $('#scanHint').textContent = t || ''; };
+// Guidance while scanning: a new message has to hold for a moment before it replaces the last, so it doesn't flicker.
+let guideNow = '', guideNext = '', guideSince = 0;
+function guide(msg, hint = '', now = false) {
+  const key = msg + '|' + hint, t = performance.now();
+  if (key === guideNow && !now) { guideNext = ''; return; }
+  if (!now) {
+    if (key !== guideNext) { guideNext = key; guideSince = t; return; }
+    if (t - guideSince < 250) return;
+  }
+  guideNow = key; guideNext = ''; scanMsg(msg); scanHint(hint);
+}
 const scanProgress = p => $('#oval').classList.toggle('good', p > 0);
 const dbg = t => { const d = $('#debug'); d.classList.toggle('hidden', !S.settings.debug); if (S.settings.debug) d.textContent = t; };
 
@@ -688,70 +835,103 @@ async function showScanError(r) {
   }
 }
 
-/* identify: multi-frame matching with quality gates, margin test and liveness */
-async function identify(ctl) {
-  const st = S.settings;
-  const start = performance.now();
-  let streak = [], misses = 0;
-  scanMsg('Look at the camera');
+/* identify: combines several looks, so one blurred or missed frame doesn't start it again */
+async function identify(ctl, skip) {
+  const st = S.settings, start = performance.now();
+  let pool = [], last = null, gone = 0, good = 0, firstGood = 0;
+  guide('Look at the camera', '', true);
   while (!ctl.cancelled) {
-    if (performance.now() - start > 15000) return { timeout: true };
-    let res;
-    try { res = await human.detect(video); } catch { await wait(100); continue; }
-    await raf();
+    const t = performance.now();
+    if (good >= 10 && t - firstGood > 7000) return { timeout: true, seen: true };
+    if (t - start > 20000) return { timeout: true, seen: good >= 4 };
+    const v = await look(st.liveness && !!last);
     if (ctl.cancelled) break;
-    const f = res?.face?.[0];
-    if (!f) { streak = []; scanProgress(0); scanMsg('Look at the camera'); scanHint(''); dbg('no face'); continue; }
-    const q = assess(f);
-    if (!q.ok) { streak = []; scanProgress(0); scanMsg(q.msg); scanHint(''); continue; }
-    if (Math.abs(q.a.yaw) > 0.35 || Math.abs(q.a.pitch) > 0.45) { streak = []; scanProgress(0); scanMsg('Look straight at the camera'); continue; }
-    if (!f.embedding?.length) continue;
-
-    const { top, second } = rankPeople(f.embedding);
-    dbg(`best: ${top ? fullName(top.emp) + ' ' + top.score.toFixed(3) : '-'}  next: ${second ? second.score.toFixed(3) : '-'}  real: ${(f.real ?? 0).toFixed(2)}  live: ${(f.live ?? 0).toFixed(2)}`);
-
-    const good = top && top.score >= st.threshold && (!second || top.score - second.score >= st.margin);
-    if (!good) {
-      streak = []; scanProgress(0); misses++;
-      scanMsg('Hold still…');
-      scanHint(misses > 12 ? 'Take off safety glasses or a hood if you can, and face the light' : '');
+    const f = v.face;
+    if (!f || v.hint) {
+      if (v.crowd || (!f && ++gone >= 2)) { pool = []; last = null; scanProgress(0); }
+      if (v.hint) guide(v.hint, v.crowd ? 'Ask the other person to step back' : '');
       continue;
     }
-    if (streak.length && streak[0].emp.id !== top.emp.id) streak = [];
-    streak.push({ emp: top.emp, score: top.score, real: f.real ?? 1, live: f.live ?? 1, emb: f.embedding });
-    scanMsg('Hold still…'); scanHint('');
-    scanProgress(streak.length / st.frames);
+    gone = 0;
+    if (!samePlace(last, f)) pool = [];
+    last = f;
+    if (Math.abs(f.a.yaw) > 0.5 || Math.abs(f.a.pitch) > 0.55) { guide('Look straight at the camera'); continue; }
+    await describe(f);
+    if (ctl.cancelled) break;
+    good++; firstGood ||= performance.now();
+    pool.push(f); if (pool.length > Math.max(5, st.frames)) pool.shift();
 
-    if (streak.length >= st.frames) {
-      if (st.liveness) {
-        const real = avg(streak.map(s => s.real)), live = avg(streak.map(s => s.live));
-        if (real < st.realMin || live < st.liveMin) {
-          streak = []; scanProgress(0);
-          scanMsg('Face check failed');
-          scanHint('Use your real face — not a photo or screen');
-          await wait(900);
-          continue;
-        }
+    const m = decide(pool, skip);
+    dbg(`best: ${m.top ? fullName(m.top.emp) + ' ' + m.top.score.toFixed(2) : '-'}  next: ${m.second ? m.second.score.toFixed(2) : '-'}  frames: ${m.votes}/${m.need}  light: ${f.light.toFixed(0)}  real: ${(f.real ?? 0).toFixed(2)}  live: ${(f.live ?? 0).toFixed(2)}  ${(performance.now() - t).toFixed(0)}ms`);
+    scanProgress(m.likely ? 1 : 0);
+    guide('Hold still…', f.light < DARK ? 'It’s a bit dark — turn towards the light' : good > 5 && !m.likely ? 'Take off safety glasses or a hood if you can' : '');
+    if (!m.ok) continue;
+
+    if (st.liveness) {
+      const L = pool.filter(p => p.live !== undefined || p.real !== undefined);
+      if (L.length < 2) continue;
+      if (avg(L.map(p => p.real ?? 0)) < st.realMin || avg(L.map(p => p.live ?? 0)) < st.liveMin) {
+        if (L.length < 4) continue;
+        // Not sure it's a real face: a quick head turn settles it, instead of turning a real person away.
+        const turned = await turnCheck(ctl, pool);
+        if (turned === 'cancel') break;
+        if (!turned) return { spoof: true };
       }
-      return {
-        emp: top.emp,
-        score: avg(streak.map(s => s.score)),
-        emb: meanEmbedding(streak.map(s => s.emb)),
-      };
     }
+    return { emp: m.top.emp, score: m.top.score, old: m.old, emb: meanEmbedding(pool.map(p => p.emb)), embs: pool.map(p => p.emb) };
   }
   return { cancelled: true };
 }
 
+function decide(pool, skip) {
+  const st = S.settings;
+  const judge = (key, threshold, margin) => {
+    const list = pool.filter(p => p[key]);
+    if (!list.length) return null;
+    const { top, second } = rankPeople(meanEmbedding(list.map(p => p[key])), skip);
+    if (!top) return null;
+    const gap = second ? top.score - second.score : 1;
+    const votes = list.filter(p => rankPeople(p[key], skip).top?.emp.id === top.emp.id).length;
+    const likely = top.score >= threshold && gap >= margin;
+    const sure = key === 'emb' && top.score >= threshold + 0.08 && gap >= margin + 0.05;
+    const need = sure ? 2 : st.frames;
+    return { top, second, votes, need, likely, ok: likely && votes >= need && votes * 2 > list.length };
+  };
+  const a = judge('emb', st.threshold, st.margin);
+  if (a?.likely) return a;
+  const b = anyOld() && st.oldMatch ? judge('old', st.oldMatch.threshold, st.oldMatch.margin) : null;
+  if (b?.likely) return { ...b, old: true };
+  return a || b || { top: null, second: null, votes: 0, need: st.frames, likely: false, ok: false };
+}
+
+async function turnCheck(ctl, pool) {
+  const base = { x: avg(pool.map(p => p.dir.x)), y: avg(pool.map(p => p.dir.y)) };
+  const n = Math.random() < 0.5 ? 2 : 3;
+  showPose(n); $('#poseDots').classList.add('hidden');
+  const got = await captureTurn(ctl, POSES[n], base, 2, 12000, false);
+  if (got === 'cancel') return 'cancel';
+  showPose(null);
+  return !!got;
+}
+
 /* learning: strengthen a person's templates from confirmed scans */
 async function learnFrom(emp, r) {
-  if (!S.settings.learn || !r.emb || r.score < S.settings.threshold + 0.05) return;
+  if (r.old || needsMove(emp)) {
+    // First sign-in since the matcher was upgraded: swap this person's old templates for new ones.
+    const half = Math.ceil(r.embs.length / 2);
+    emp.samples = [r.embs.slice(0, half), r.embs.slice(half)].filter(x => x.length).map(x => ({ e: meanEmbedding(x), src: 'enrol', t: Date.now() }));
+    await DB.put('employees', emp);
+    return;
+  }
+  if (!S.settings.learn || r.score < S.settings.threshold + 0.05 || r.score > 0.8) return;   // too unsure, or nothing new
+  const own = emp.samples.filter(s => s.src === 'enrol' && !isOld(s));
+  if (own.length && Math.max(...own.map(s => similarity(r.emb, s.e))) < S.settings.threshold - 0.05) return;   // has drifted from how they registered
   const learned = emp.samples.filter(s => s.src === 'learn');
   if (learned.length >= MAX_LEARNED) {
     const oldest = learned.reduce((a, b) => (a.t < b.t ? a : b));
     emp.samples.splice(emp.samples.indexOf(oldest), 1);
   }
-  emp.samples.push({ e: Array.from(r.emb), src: 'learn', t: Date.now() });
+  emp.samples.push({ e: r.emb, src: 'learn', t: Date.now() });
   await DB.put('employees', emp);
 }
 
@@ -765,18 +945,23 @@ async function startFlow(mode) {
       await showMsg({ icon: '!', title: 'No one registered yet', text: 'Tap Add New to register the first employee.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 8000 });
       return;
     }
-    const ctl = { cancelled: false }; scanCtl = ctl;
+    const ctl = { cancelled: false }, skip = new Set(); scanCtl = ctl;
     for (let attempt = 0; attempt < 5; attempt++) {
       const prep = await prepareScan(mode === 'in' ? 'Signing in' : 'Signing out', ctl);
       if (prep?.cancelled) return;
       if (prep?.error) { await showScanError(prep); return; }
 
-      const r = await identify(ctl);
+      const r = await identify(ctl, skip);
       if (r.cancelled) return;
+      if (r.spoof) {
+        await showMsg({ icon: '!', title: 'Face check failed', text: 'Use your real face, not a photo or screen. If it keeps happening, ask your supervisor.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 12000 });
+        return;
+      }
       if (r.timeout) {
         const v = await showMsg({
-          icon: '?', title: 'Face not recognised',
-          text: 'Face the light, look straight at the camera, and take off safety glasses if you can. If this keeps happening, ask your supervisor.',
+          icon: '?', title: r.seen ? 'Face not recognised' : 'Couldn’t see your face clearly',
+          text: r.seen ? 'If you’re new, go back and tap Add New. Otherwise take off safety glasses or a hood if you can, then try again. If this keeps happening, ask your supervisor.'
+            : 'Stand in front of the screen, face the light and look at the camera.',
           buttons: [{ label: 'Try again', value: 'retry', cls: 'primary' }, { label: 'Cancel', value: 'cancel' }],
           timeout: 20000, timeoutValue: 'cancel',
         });
@@ -788,12 +973,16 @@ async function startFlow(mode) {
         buttons: [{ label: 'Yes, that’s me', value: 'yes', cls: 'primary' }, { label: 'Not me', value: 'no' }],
         timeout: 15000, timeoutValue: 'cancel',
       });
-      if (v === 'no') continue;
+      if (v === 'no') { skip.add(r.emp.id); continue; }
       if (v !== 'yes') return;
       await learnFrom(r.emp, r);
       await doAction(mode, r.emp);
       return;
     }
+  } catch (e) {
+    if (!(e instanceof EngineFault)) throw e;
+    if (restartEngine({ mode })) { scanMsg('One moment…'); scanHint('Restarting the scanner'); await wait(10000); }
+    await showMsg({ icon: '!', title: 'Scanner stopped', text: 'Please try again. If it keeps happening, restart the tablet.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 10000 });
   } finally {
     busy = false; scanCtl = null;
     showScreen('home'); renderHome(); scheduleCamStop();
@@ -854,7 +1043,7 @@ function openAdd(returnTo = 'home', emp = null) {
 }
 
 /* ---------- registration steps: straight, then follow the arrows ---------- */
-const TURN = { side: 0.06, up: 0.035, max: 0.45 };   // how far to turn, as a share of face size
+const TURN = { side: 0.045, up: 0.035, max: 0.45 };   // how far to turn, as a share of face size
 const POSES = [
   { dir: null, text: 'Look straight at the camera' },
   { dir: 'up', text: 'Look up', hit: (x, y) => -y > TURN.up && -y > Math.abs(x) },
@@ -893,46 +1082,43 @@ function headDir(f) {
 }
 
 async function captureFrames(ctl, test, need = 3, timeoutMs = 25000) {
-  const start = performance.now(); let buf = [];
+  const start = performance.now(); let buf = [], last = null, gone = 0;
   while (!ctl.cancelled) {
     if (performance.now() - start > timeoutMs) return null;
-    let res;
-    try { res = await human.detect(video); } catch { await wait(100); continue; }
-    await raf();
+    const { face: f, hint } = await look(S.settings.liveness);
     if (ctl.cancelled) break;
-    const f = res?.face?.[0];
-    if (!f) { buf = []; scanHint('No face found — look at the camera'); continue; }
-    const q = assess(f);
-    if (!q.ok) { buf = []; scanHint(q.msg); continue; }
-    if (!f.embedding?.length) continue;
-    dbg(`yaw ${q.a.yaw.toFixed(2)}  pitch ${q.a.pitch.toFixed(2)}  real ${(f.real ?? 0).toFixed(2)}  live ${(f.live ?? 0).toFixed(2)}`);
-    if (!test(q.a)) { buf = []; scanHint('Look straight at the camera'); continue; }
+    if (!f) { if (++gone >= 2) buf = []; if (hint) scanHint(hint); continue; }
+    gone = 0;
+    if (!samePlace(last, f)) buf = [];
+    last = f;
+    if (hint) { scanHint(hint); continue; }
+    if (f.size < 0.22) { scanHint('Move closer'); continue; }
+    if (!test(f.a)) { scanHint('Look straight at the camera'); continue; }
+    await describe(f);
+    dbg(`yaw ${f.a.yaw.toFixed(2)}  pitch ${f.a.pitch.toFixed(2)}  light ${f.light.toFixed(0)}  real ${(f.real ?? 0).toFixed(2)}  live ${(f.live ?? 0).toFixed(2)}`);
+    if (f.light < DARK) { scanHint('It’s too dark to register — turn towards the light'); continue; }
     scanHint('Hold still');
-    buf.push({ emb: f.embedding, a: q.a, dir: headDir(f), real: f.real ?? 1, live: f.live ?? 1 });
+    buf.push(f);
     if (buf.length >= need) return buf;
   }
   return 'cancel';
 }
 
 // Waits for the head to turn the way the arrow points, then keeps a few frames.
-async function captureTurn(ctl, pose, base, need = 3, timeoutMs = 25000) {
-  const start = performance.now(); let buf = [];
+async function captureTurn(ctl, pose, base, need = 3, timeoutMs = 25000, keep = true) {
+  const start = performance.now(); const buf = [];
   while (!ctl.cancelled) {
     if (performance.now() - start > timeoutMs) return null;
-    let res;
-    try { res = await human.detect(video); } catch { await wait(100); continue; }
-    await raf();
+    const { face: f, hint } = await look(keep && S.settings.liveness);
     if (ctl.cancelled) break;
-    const f = res?.face?.[0];
-    if (!f) { scanHint('Keep your face in the circle'); continue; }
-    const q = assess(f);
-    if (!q.ok) { scanHint(q.msg); continue; }
-    const d = headDir(f), dx = d.x - base.x, dy = d.y - base.y;
+    if (!f || hint) { if (hint) scanHint(f ? hint : 'Keep your face in the circle'); continue; }
+    const dx = f.dir.x - base.x, dy = f.dir.y - base.y;
     dbg(`${pose.dir}  x ${dx.toFixed(3)}  y ${dy.toFixed(3)}  got ${buf.length}/${need}  real ${(f.real ?? 0).toFixed(2)}`);
     if (Math.hypot(dx, dy) > TURN.max) { scanHint('Not quite so far'); continue; }
-    if (!pose.hit(dx, dy) || !f.embedding?.length) { scanHint(performance.now() - start > 4000 ? 'Turn your head a little more' : 'Turn your head, not just your eyes'); continue; }
+    if (!pose.hit(dx, dy)) { scanHint(performance.now() - start > 4000 ? 'Turn your head a little more' : 'Turn your head, not just your eyes'); continue; }
     scanHint('Hold it there'); $('#oval').classList.add('good');
-    buf.push({ emb: f.embedding, real: f.real ?? 1, live: f.live ?? 1 });
+    if (keep) await describe(f);
+    buf.push(f);
     if (buf.length >= need) return buf;
   }
   return 'cancel';
@@ -973,7 +1159,7 @@ async function runEnrol(first, last) {
     await wait(500);
 
     if (S.settings.liveness) {
-      const real = avg(liveFrames.map(f => f.real)), live = avg(liveFrames.map(f => f.live));
+      const real = avg(liveFrames.map(f => f.real ?? 0)), live = avg(liveFrames.map(f => f.live ?? 0));
       if (real < S.settings.realMin || live < S.settings.liveMin) {
         await showMsg({ icon: '!', title: 'Face check failed', text: 'Registration needs a real face in front of the camera — not a photo or screen. Please try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
         return;
@@ -982,8 +1168,14 @@ async function runEnrol(first, last) {
 
     // duplicate face check against everyone else
     const front = meanEmbedding(samples.slice(0, 2));
-    const { top } = rankPeople(front, existing?.id);
-    if (top && top.score >= S.settings.threshold) {
+    const me = new Set(existing ? [existing.id] : []);
+    let { top } = rankPeople(front, me);
+    if (!top || top.score < S.settings.threshold) {
+      const olds = s1.map(f => f.old).filter(Boolean);
+      top = olds.length ? rankPeople(meanEmbedding(olds), me).top : null;
+      if (top && top.score < S.settings.oldMatch.threshold) top = null;
+    }
+    if (top) {
       const v = await showMsg({
         icon: '!', title: 'Already registered?',
         text: `This face looks like ${fullName(top.emp)} (${top.emp.id}), who is already registered. Each person should only be registered once.`,
@@ -1005,6 +1197,10 @@ async function runEnrol(first, last) {
     await DB.put('employees', emp);
     try { await saveSettings(); } catch {}
     await showMsg({ icon: '✓', ok: true, title: existing ? 'Face re-registered' : `${fullName(emp)} added`, text: `Employee ID ${emp.id}. You can now sign in with your face.`, timeout: 4500 });
+  } catch (e) {
+    if (!(e instanceof EngineFault)) throw e;
+    if (restartEngine(existing ? null : { mode: 'add', first, last })) { scanMsg('One moment…'); scanHint('Restarting the scanner'); await wait(10000); }
+    await fail('The scanner stopped. Please try again. If it keeps happening, restart the tablet.');
   } finally {
     showPose(null);
     scanCtl = null; reenrolId = null;
@@ -1301,7 +1497,7 @@ function staffHTML() {
         return `<tr>
         <td>${esc(e.id)}</td><td>${esc(fullName(e))}</td>
         <td>${e.active ? '<span class="tag">Active</span>' : '<span class="tag grey">Deactivated</span>'}</td>
-        <td class="v">${e.samples?.length ? `${en} registered + ${le} learned` : 'None'}</td>
+        <td class="v">${e.samples?.length ? needsMove(e) ? 'Updates at next sign-in' : `${en} registered + ${le} learned` : 'None'}</td>
         <td>${e.enrolled ? esc(new Date(e.enrolled).toLocaleDateString('en-GB')) : '—'}</td>
         <td style="white-space:nowrap">
           <button class="btn sm" data-ename="${e.id}">Edit name</button>
@@ -1329,9 +1525,9 @@ function settingsHTML() {
         <input type="range" id="sThr" min="0.40" max="0.85" step="0.01" value="${st.threshold}"><div class="valline" id="sThrV">${st.threshold.toFixed(2)}</div></div>
       <div class="setcard"><h3>Lookalike margin</h3><p>How far ahead the best match must be of the next person. Default 0.05.</p>
         <input type="range" id="sMar" min="0" max="0.2" step="0.01" value="${st.margin}"><div class="valline" id="sMarV">${st.margin.toFixed(2)}</div></div>
-      <div class="setcard"><h3>Frames to confirm</h3><p>Consecutive matching frames before accepting. Default 3.</p>
+      <div class="setcard"><h3>Frames to confirm</h3><p>Matching looks needed before accepting. A very clear match needs 2. Default 3.</p>
         <input type="range" id="sFrames" min="2" max="8" step="1" value="${st.frames}"><div class="valline" id="sFramesV">${st.frames}</div></div>
-      <div class="setcard"><h3>Photo and screen check</h3><p>Anti-spoofing and liveness checks to block photos or videos held up to the camera.</p>
+      <div class="setcard"><h3>Photo and screen check</h3><p>Anti-spoofing and liveness checks to block photos or videos held up to the camera. If it isn’t sure, it asks the person to turn their head.</p>
         <label class="toggle"><input type="checkbox" id="sLive" ${st.liveness ? 'checked' : ''}> On</label>
         <p style="margin-top:10px">Sensitivity</p><input type="range" id="sLiveMin" min="0.2" max="0.9" step="0.05" value="${st.realMin}"><div class="valline" id="sLiveMinV">${st.realMin.toFixed(2)}</div></div>
       <div class="setcard"><h3>Learn from sign-ins</h3><p>Adds confirmed, high-confidence scans to each person's templates so recognition improves over time (up to ${MAX_LEARNED} per person).</p>
@@ -1487,7 +1683,7 @@ async function restoreBackup(file) {
   await DB.clear('employees'); await DB.clear('records');
   for (const e of data.employees) await DB.put('employees', e);
   for (const r of data.records) await DB.put('records', r);
-  S.settings = { ...DEFAULTS, ...(data.settings || {}), id: 'app' }; await saveSettings();
+  S.settings = moveSettings({ ...DEFAULTS, ...(data.settings || {}), id: 'app' }); await saveSettings();
   S.employees = data.employees; S.records = data.records;
   renderHome(); renderAdmin(); toast('Backup restored');
 }
@@ -1568,6 +1764,7 @@ function nightlyRestart() {
 }
 function kioskTick() {
   keepAwake(); nightlyRestart();
+  if (engineReady && isIdle() && gpuLost()) restartEngine(null);
   if (!engineReady && navigator.onLine) loadEngine().catch(() => {});
 }
 window.addEventListener('online', () => loadEngine().catch(() => {}));
@@ -1603,10 +1800,11 @@ navigator.serviceWorker?.register('sw.js').catch(() => {});
     await DB.open();
     const [emps, recs, sets] = await Promise.all([DB.all('employees'), DB.all('records'), DB.all('settings')]);
     S.employees = emps; S.records = recs;
-    S.settings = { ...DEFAULTS, ...(sets.find(s => s.id === 'app') || {}) };
+    S.settings = moveSettings({ ...DEFAULTS, ...(sets.find(s => s.id === 'app') || {}) });
   } catch (e) {
     $('#engineStatus').textContent = 'Storage unavailable — records can’t be saved in this browser mode.';
   }
+  if (S.employees.length || S.settings.deviceId) { try { await saveSettings(); } catch {} }   // keeps the moved strictness settings
   if (!S.settings.deviceId) { S.settings.deviceId = (IS_ANDROID ? 'Android-' : 'iPad-') + uid().slice(-6); try { await saveSettings(); } catch {} }
   try { await navigator.storage?.persist?.(); } catch {}
   document.body.classList.add('intro'); setTimeout(() => document.body.classList.remove('intro'), 900);
@@ -1617,6 +1815,9 @@ navigator.serviceWorker?.register('sw.js').catch(() => {});
   await autoSignOut();
   keepAwake();
   loadEngine().catch(() => {});
+  let then = null; try { then = JSON.parse(sessionStorage.getItem('then')); sessionStorage.removeItem('then'); } catch {}
+  if (then?.mode === 'in' || then?.mode === 'out') startFlow(then.mode);
+  else if (then?.mode === 'add') { openAdd('home'); $('#fFirst').value = then.first || ''; $('#fLast').value = then.last || ''; }
 })();
 </script>
 </body>
