@@ -387,6 +387,7 @@ const DEFAULTS = {
 const MAX_LEARNED = 10;
 const MODEL = 'face-v1';      // face matching network, see models/
 const IS_ANDROID = /android/i.test(navigator.userAgent);
+const IN_KIOSK_APP = IS_ANDROID && (/; wv\)/.test(navigator.userAgent) || 'fully' in window);   // running inside Fully Kiosk or similar
 
 /* ---------------- helpers ---------------- */
 const $ = s => document.querySelector(s);
@@ -829,7 +830,13 @@ async function prepareScan(title, ctl) {
 
 async function showScanError(r) {
   if (r.error === 'camera') {
-    await showMsg({ icon: '!', title: 'Camera not available', text: 'Allow camera access for this site: ' + (IS_ANDROID ? 'Settings › Apps › Chrome › Permissions › Camera › Allow.' : 'iPad Settings › Apps › Safari › Camera › Allow.') + ' Then try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
+    const why = r.detail?.name || '';
+    const how = why === 'NotReadableError' ? 'Another app is using the camera, or it has stopped. Close other camera apps or restart the tablet, then try again.'
+      : why === 'NotFoundError' ? 'This device has no camera the app can use.'
+      : IN_KIOSK_APP ? 'In Fully Kiosk: Settings › Web Content Settings › turn on Enable Webcam Access. Then in the tablet’s Settings › Apps › Fully Kiosk Browser › Permissions › Camera › Allow.'
+      : IS_ANDROID ? 'Settings › Apps › Chrome › Permissions › Camera › Allow. Then try again.'
+      : 'iPad Settings › Apps › Safari › Camera › Allow. Then try again.';
+    await showMsg({ icon: '!', title: 'Camera not available', text: how + (why ? ` (${why})` : ''), buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 30000 });
   } else {
     await showMsg({ icon: '!', title: 'Face recognition not loaded', text: 'Check the device is connected to the internet, then try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
   }
@@ -908,7 +915,7 @@ async function turnCheck(ctl, pool) {
   const base = { x: avg(pool.map(p => p.dir.x)), y: avg(pool.map(p => p.dir.y)) };
   const n = Math.random() < 0.5 ? 2 : 3;
   showPose(n); $('#poseDots').classList.add('hidden');
-  const got = await captureTurn(ctl, POSES[n], base, 2, 12000, false);
+  const got = await captureTurn(ctl, POSES[n], base, { check: true, timeoutMs: 12000 });
   if (got === 'cancel') return 'cancel';
   showPose(null);
   return !!got;
@@ -1043,12 +1050,14 @@ function openAdd(returnTo = 'home', emp = null) {
 }
 
 /* ---------- registration steps: straight, then follow the arrows ---------- */
-const TURN = { side: 0.045, up: 0.035, max: 0.45 };   // how far to turn, as a share of face size
+// How far to turn, as a share of face size: a slight turn, so the screen stays in view.
+// The photo check asks for a bit more, because a photo being waved about can wobble.
+const TURN = { side: 0.035, up: 0.018, max: 0.45, strict: 1.7 };
 const POSES = [
   { dir: null, text: 'Look straight at the camera' },
-  { dir: 'up', text: 'Look up', hit: (x, y) => -y > TURN.up && -y > Math.abs(x) },
-  { dir: 'left', text: 'Look left', hit: (x, y) => -x > TURN.side && -x > Math.abs(y) },
-  { dir: 'right', text: 'Look right', hit: (x, y) => x > TURN.side && x > Math.abs(y) },
+  { dir: 'up', text: 'Look up slightly', hit: (x, y, k) => -y > TURN.up * k && -y * 2.5 > Math.abs(x) },
+  { dir: 'left', text: 'Look left slightly', hit: (x, y, k) => -x > TURN.side * k && -x > Math.abs(y) },
+  { dir: 'right', text: 'Look right slightly', hit: (x, y, k) => x > TURN.side * k && x > Math.abs(y) },
 ];
 // n = step number, or null to clear the arrow and the step dots
 function showPose(n) {
@@ -1058,12 +1067,12 @@ function showPose(n) {
   const dots = $('#poseDots'); dots.classList.toggle('hidden', n === null);
   if (n === null) return;
   dots.innerHTML = POSES.map((_, i) => `<span class="${i < n ? 'done' : i === n ? 'now' : ''}"></span>`).join('');
-  scanMsg(POSES[n].text); scanHint(dir ? 'Turn your head, not just your eyes' : '');
+  scanMsg(POSES[n].text); scanHint(dir ? 'Just a little — keep your eyes on the screen' : '');
 }
 async function poseDone(n) {
   $('#arrow').classList.add('ok'); $('#oval').classList.add('good');
   $('#poseDots').children[n].className = 'done'; scanHint('');
-  await wait(550);
+  await wait(300);
 }
 
 // Where the head is pointing, in screen terms (mirrored preview): x right, y down.
@@ -1104,22 +1113,23 @@ async function captureFrames(ctl, test, need = 3, timeoutMs = 25000) {
   return 'cancel';
 }
 
-// Waits for the head to turn the way the arrow points, then keeps a few frames.
-async function captureTurn(ctl, pose, base, need = 3, timeoutMs = 25000, keep = true) {
-  const start = performance.now(); const buf = [];
+// Waits for a slight turn the way the arrow points. Registering takes the first look that shows it,
+// so there's nothing to hold. check: the stricter photo check, which needs two looks.
+async function captureTurn(ctl, pose, base, { check = false, timeoutMs = 7000 } = {}) {
+  const start = performance.now(); let seen = 0;
   while (!ctl.cancelled) {
     if (performance.now() - start > timeoutMs) return null;
-    const { face: f, hint } = await look(keep && S.settings.liveness);
+    const { face: f, hint } = await look(false);
     if (ctl.cancelled) break;
     if (!f || hint) { if (hint) scanHint(f ? hint : 'Keep your face in the circle'); continue; }
     const dx = f.dir.x - base.x, dy = f.dir.y - base.y;
-    dbg(`${pose.dir}  x ${dx.toFixed(3)}  y ${dy.toFixed(3)}  got ${buf.length}/${need}  real ${(f.real ?? 0).toFixed(2)}`);
-    if (Math.hypot(dx, dy) > TURN.max) { scanHint('Not quite so far'); continue; }
-    if (!pose.hit(dx, dy)) { scanHint(performance.now() - start > 4000 ? 'Turn your head a little more' : 'Turn your head, not just your eyes'); continue; }
-    scanHint('Hold it there'); $('#oval').classList.add('good');
-    if (keep) await describe(f);
-    buf.push(f);
-    if (buf.length >= need) return buf;
+    dbg(`${pose.dir}  x ${dx.toFixed(3)}  y ${dy.toFixed(3)}`);
+    if (Math.hypot(dx, dy) > TURN.max) { scanHint('Not so far'); continue; }
+    if (!pose.hit(dx, dy, check ? TURN.strict : 1)) { scanHint(check ? 'Turn your head a little' : 'Just a little — keep your eyes on the screen'); continue; }
+    $('#oval').classList.add('good');
+    if (check) { if (++seen < 2) continue; return f; }
+    $('#arrow').classList.add('ok');   // show it's done straight away, then finish working on the picture
+    return describe(f);
   }
   return 'cancel';
 }
@@ -1135,31 +1145,32 @@ async function runEnrol(first, last) {
 
     // 1. Straight on: sets the centre point and the first two templates
     showPose(0);
-    const s1 = await captureFrames(ctl, a => Math.abs(a.yaw) < 0.25 && Math.abs(a.pitch) < 0.4, 4);
+    const s1 = await captureFrames(ctl, a => Math.abs(a.yaw) < 0.25 && Math.abs(a.pitch) < 0.4, 3);
     if (s1 === 'cancel') return;
     if (!s1) { await fail('Stand in good light with your face in the circle and look straight at the camera. Please try again.'); return; }
     const base = { x: avg(s1.map(f => f.dir.x)), y: avg(s1.map(f => f.dir.y)) };
-    const samples = [meanEmbedding(s1.slice(0, 2).map(f => f.emb)), meanEmbedding(s1.slice(2).map(f => f.emb))];
-    const liveFrames = [...s1];
+    const samples = [meanEmbedding(s1.map(f => f.emb)), s1[s1.length - 1].emb];
     await poseDone(0);
 
-    // 2. Follow the arrows: one template for each direction
+    // 2. Follow the arrows: one template for each direction. If a turn isn't picked up it moves on
+    // rather than starting again, as long as at least one was seen.
+    let turns = 0;
     for (let n = 1; n < POSES.length; n++) {
       if (ctl.cancelled) return;
       showPose(n);
       const got = await captureTurn(ctl, POSES[n], base);
       if (got === 'cancel') return;
-      if (!got) { await fail(`We couldn’t see your head turn ${POSES[n].dir}. Follow the arrow by turning your head a little, keeping your face in the circle. Please try again.`); return; }
-      samples.push(meanEmbedding(got.map(f => f.emb)));
-      liveFrames.push(...got);
+      if (!got) continue;
+      turns++; samples.push(got.emb);
       await poseDone(n);
     }
+    if (!turns) { await fail('We couldn’t see your head turn. Turn it slightly the way the arrow points, keeping your eyes on the screen. Please try again.'); return; }
     if (ctl.cancelled) return;
     scanMsg('Face registered'); scanHint('');
-    await wait(500);
+    await wait(250);
 
     if (S.settings.liveness) {
-      const real = avg(liveFrames.map(f => f.real ?? 0)), live = avg(liveFrames.map(f => f.live ?? 0));
+      const real = avg(s1.map(f => f.real ?? 0)), live = avg(s1.map(f => f.live ?? 0));
       if (real < S.settings.realMin || live < S.settings.liveMin) {
         await showMsg({ icon: '!', title: 'Face check failed', text: 'Registration needs a real face in front of the camera — not a photo or screen. Please try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
         return;
@@ -1167,7 +1178,7 @@ async function runEnrol(first, last) {
     }
 
     // duplicate face check against everyone else
-    const front = meanEmbedding(samples.slice(0, 2));
+    const front = samples[0];
     const me = new Set(existing ? [existing.id] : []);
     let { top } = rankPeople(front, me);
     if (!top || top.score < S.settings.threshold) {
