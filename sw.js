@@ -9,7 +9,7 @@ const ENGINE = 'cgc-signin-engine-3.3.6';
 const CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/';
 const APP_FILES = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const ENGINE_FILES = [CDN + 'dist/human.esm.js'].concat(
-  ...['blazeface', 'facemesh', 'faceres', 'antispoof', 'liveness'].map(m => [`${CDN}models/${m}.json`, `${CDN}models/${m}.bin`]),
+  ...['blazeface', 'facemesh', 'faceres'].map(m => [`${CDN}models/${m}.json`, `${CDN}models/${m}.bin`]),
   ['json', 'bin'].map(x => new URL(`models/face-v1.${x}`, self.registration.scope).href));
 
 self.addEventListener('install', e => {

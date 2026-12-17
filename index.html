@@ -375,8 +375,8 @@ const HCONFIG = {
     iris: { enabled: false },
     description: { enabled: false },   // old matcher: only switched on for people not yet moved over
     emotion: { enabled: false },
-    antispoof: { enabled: true },
-    liveness: { enabled: true },
+    antispoof: { enabled: false },
+    liveness: { enabled: false },
   },
   body: { enabled: false },
   hand: { enabled: false },
@@ -394,8 +394,7 @@ const DEFAULTS = {
   margin: 0.05,      // required gap between best and second-best person
   frames: 3,         // consecutive agreeing frames required
   liveness: true,
-  realMin: 0.5,
-  liveMin: 0.5,
+  turnCheck: false,  // set once the head-turn check has been switched on for this device
   learn: true,       // add confirmed scans to the person's templates
   debug: false,
   adminPin: '',       // Admin passkey, created on first open
@@ -654,7 +653,7 @@ function loadEngine() {
     // run everything once at the size the camera will use, so the first person doesn't wait for it
     let shape = null; try { shape = JSON.parse(localStorage.getItem('signin-cam')); } catch {}
     if (!shape) shape = innerHeight > innerWidth ? [480, 640] : [640, 480];
-    await human.warmup(lookConfig(shape[0], shape[1], true));
+    await human.warmup(lookConfig(shape[0], shape[1]));
     await matcher(chipCanvas);
     engineReady = true;
     $('#engineStatus').textContent = '';
@@ -720,7 +719,7 @@ async function loadMatcher(tf) {
 // eye corners, under the nose, mouth corners -> where they sit in the standard picture
 const ANCHORS = [[33, .121737, .216423], [133, .334606, .231733], [362, .645647, .231733], [263, .858516, .216423],
   [2, .490127, .628106], [61, .254149, .780233], [291, .726104, .780233]].map(([i, x, y]) => [i, (x + .25) / 1.5 * 150, (y + .25) / 1.5 * 150]);
-function drawChip(mesh) {
+function chipFit(mesh) {
   const n = ANCHORS.length; let sx = 0, sy = 0, tx = 0, ty = 0, a = 0, b = 0, d = 0;
   for (const [i, u, v] of ANCHORS) { sx += mesh[i][0] / n; sy += mesh[i][1] / n; tx += u / n; ty += v / n; }
   for (const [i, u, v] of ANCHORS) {
@@ -728,9 +727,12 @@ function drawChip(mesh) {
     a += x * (u - tx) + y * (v - ty); b += x * (v - ty) - y * (u - tx); d += x * x + y * y;
   }
   a /= d; b /= d;
+  return [a, b, -b, a, tx - a * sx + b * sy, ty - b * sx - a * sy];
+}
+function drawChip(mesh) {
   chipCtx.setTransform(1, 0, 0, 1, 0, 0); chipCtx.clearRect(0, 0, 150, 150);
   chipCtx.imageSmoothingQuality = 'high';
-  chipCtx.setTransform(a, b, -b, a, tx - a * sx + b * sy, ty - b * sx - a * sy);
+  chipCtx.setTransform(...chipFit(mesh));
   chipCtx.drawImage(camCanvas, 0, 0);
   tinyCtx.drawImage(chipCanvas, 30, 30, 90, 90, 0, 0, 16, 16);
   const px = tinyCtx.getImageData(0, 0, 16, 16).data; let sum = 0;
@@ -762,6 +764,7 @@ function rankPeople(emb, skip = new Set()) {
 // The strictness settings were tuned for the old matcher: start the new one from its own defaults.
 function moveSettings(st) {
   if (st.model !== MODEL) { st.oldMatch = { threshold: st.threshold, margin: st.margin }; st.threshold = DEFAULTS.threshold; st.margin = DEFAULTS.margin; st.model = MODEL; }
+  if (!st.turnCheck) { st.liveness = true; st.turnCheck = true; }
   return st;
 }
 
@@ -770,14 +773,12 @@ const camCanvas = document.createElement('canvas');
 const camCtx = camCanvas.getContext('2d', { alpha: false });
 // Searching the whole picture for a face is the slow part, so once one is found it's followed from
 // look to look, with a fresh search at least every 3 seconds (or as soon as it's lost).
-const lookConfig = (width, height, live, fresh = false) => ({
+const lookConfig = (width, height, fresh = false) => ({
   cacheSensitivity: fresh ? 0 : 1e9,   // fresh: search every time, for the steadier measurements the photo check needs
   filter: { width, height, equalization: anyOld() },
   face: {
     detector: { skipFrames: 99, skipTime: 3000 },
     description: { enabled: anyOld(), skipFrames: 0, skipTime: 0 },
-    antispoof: { enabled: live, skipFrames: 0, skipTime: 0 },
-    liveness: { enabled: live, skipFrames: 0, skipTime: 0 },
   },
 });
 let lookMs = 0, matchMs = 0;   // shown with the match scores, to judge a tablet's speed
@@ -798,8 +799,8 @@ async function guarded(job) {
 }
 
 /* Finds the person standing at the screen. Returns { face } or { hint }.
-   face: box in shares of the picture, mesh in camCanvas pixels, dir, angle, real/live. */
-async function look(live = false, fresh = false) {
+   face: box in shares of the picture, mesh in camCanvas pixels, dir, angle. */
+async function look(fresh = false) {
   if (gpuLost()) throw new EngineFault('lost');
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || video.readyState < 2) { await wait(60); return { hint: '' }; }
@@ -809,7 +810,7 @@ async function look(live = false, fresh = false) {
   const r = 640 / Math.max(cw, ch), w = Math.round(cw * r), h = Math.round(ch * r);
   if (camShape !== w + 'x' + h) { camShape = w + 'x' + h; try { localStorage.setItem('signin-cam', JSON.stringify([w, h])); } catch {} }   // so start-up can get ready for this camera
   let res; const began = performance.now();
-  try { res = await guarded(human.detect(camCanvas, lookConfig(w, h, live, fresh))); if (res?.error) throw new Error(res.error); badLooks = 0; lookMs = performance.now() - began; }
+  try { res = await guarded(human.detect(camCanvas, lookConfig(w, h, fresh))); if (res?.error) throw new Error(res.error); badLooks = 0; lookMs = performance.now() - began; }
   catch (e) { if (e instanceof EngineFault || ++badLooks >= 5) throw new EngineFault(e.message); await wait(100); return { hint: '' }; }
   await wait(0);
   const faces = (res.face || []).filter(f => f.mesh?.length >= 468 && f.boxRaw).map(f => {
@@ -821,7 +822,7 @@ async function look(live = false, fresh = false) {
   if (faces[1] && faces[1].area > m.area * 0.7 && m.size > 0.18) return { hint: 'One person at a time', crowd: true };
   const a = m.f.rotation?.angle || { yaw: 0, pitch: 0, roll: 0 };
   const face = { size: m.size, cx: m.cx, cy: m.cy, score: m.f.faceScore ?? m.f.score ?? 1, a, dir: headDir(m.f),
-    mesh: m.f.mesh.map(p => [p[0] / r, p[1] / r]), real: live ? m.f.real ?? 0 : undefined, live: live ? m.f.live ?? 0 : undefined, old: m.f.embedding?.length ? Array.from(m.f.embedding) : null };
+    mesh: m.f.mesh.map(p => [p[0] / r, p[1] / r]), old: m.f.embedding?.length ? Array.from(m.f.embedding) : null };
   let hint = '';
   if (m.size < 0.18) hint = 'Move closer';
   else if (m.size > 0.85) hint = 'Move back a little';
@@ -842,6 +843,147 @@ async function match(canvas) {
 }
 // About how long a picture takes to check on this tablet, for timing the ring.
 const checkMs = () => Math.max(250, Math.min(matchMs || 400, 2500));
+/* ---------------- is it a real head, or a flat picture? ---------------- */
+/* Tilt a photo and every point on it still moves as one flat sheet, so the tilted view can be laid
+   exactly back over the straight one. Turn a real head and it can't: the nose, cheeks and eyes shift
+   against each other. viewScore lays one view over the other as well as a flat sheet ever could and
+   scores how closely they agree: about 0.97 or more for a photo, usually 0.6 to 0.9 for a real head. */
+const VN = 96;
+const FACE_EDGE = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+function blurGrey(src, sigma) {
+  const r = Math.ceil(sigma * 2.5), k = []; let t = 0;
+  for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); t += v; }
+  const tmp = new Float32Array(VN * VN), out = new Float32Array(VN * VN), lim = v => (v < 0 ? 0 : v >= VN ? VN - 1 : v);
+  for (let y = 0; y < VN; y++) for (let x = 0; x < VN; x++) { let s = 0; for (let i = -r; i <= r; i++) s += k[i + r] * src[y * VN + lim(x + i)]; tmp[y * VN + x] = s / t; }
+  for (let y = 0; y < VN; y++) for (let x = 0; x < VN; x++) { let s = 0; for (let i = -r; i <= r; i++) s += k[i + r] * tmp[lim(y + i) * VN + x]; out[y * VN + x] = s / t; }
+  return out;
+}
+// evens out lighting, so a reflection or shadow counts for little
+function evenOut(g) {
+  const m = blurGrey(g, 7), d = g.map((v, i) => (v - m[i]) ** 2), s = blurGrey(d, 7);
+  return g.map((v, i) => (v - m[i]) / (Math.sqrt(Math.max(s[i], 0)) + 6));
+}
+function solve(A, b, n) {
+  for (let i = 0; i < n; i++) {
+    let p = i; for (let r = i + 1; r < n; r++) if (Math.abs(A[r * n + i]) > Math.abs(A[p * n + i])) p = r;
+    if (Math.abs(A[p * n + i]) < 1e-12) return null;
+    if (p !== i) { for (let c = 0; c < n; c++) { const t = A[i * n + c]; A[i * n + c] = A[p * n + c]; A[p * n + c] = t; } const t = b[i]; b[i] = b[p]; b[p] = t; }
+    for (let r = i + 1; r < n; r++) { const f = A[r * n + i] / A[i * n + i]; if (f) { for (let c = i; c < n; c++) A[r * n + c] -= f * A[i * n + c]; b[r] -= f * b[i]; } }
+  }
+  for (let i = n - 1; i >= 0; i--) { for (let c = i + 1; c < n; c++) b[i] -= A[i * n + c] * b[c]; b[i] /= A[i * n + i]; }
+  return b;
+}
+const mul3 = (a, b) => { const o = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o.push(a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]); return o.map(v => v / o[8]); };
+function inv3(m) {
+  const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, D = a * A + b * B + c * C;
+  return [A, c * h - b * i, b * f - c * e, B, a * i - c * g, c * d - a * f, C, b * g - a * h, a * e - b * d].map(v => v / D);
+}
+// flat-sheet mapping between two sets of face points; coordinates run -1 to 1
+function sheetFit(P, Q) {
+  const A = new Float64Array(64), b = new Float64Array(8);
+  for (let i = 0; i < P.length; i++) {
+    const [x, y] = P[i], [u, v] = Q[i];
+    for (const [r, t] of [[[x, y, 1, 0, 0, 0, -u * x, -u * y], u], [[0, 0, 0, x, y, 1, -v * x, -v * y], v]]) for (let j = 0; j < 8; j++) { b[j] += r[j] * t; for (let k = 0; k < 8; k++) A[j * 8 + k] += r[j] * r[k]; }
+  }
+  const s = solve(A, b, 8); return s ? [...s, 1] : null;
+}
+const H2 = (VN - 1) / 2;
+function sampleAt(img, x, y) {
+  const i = Math.floor(x), j = Math.floor(y); if (i < 0 || j < 0 || i >= VN - 1 || j >= VN - 1) return NaN;
+  const a = x - i, b = y - j, o = j * VN + i; return (img[o] * (1 - a) + img[o + 1] * a) * (1 - b) + (img[o + VN] * (1 - a) + img[o + VN + 1] * a) * b;
+}
+// slides, tilts and stretches b until it lies over a (Gauss-Newton, ignoring patches that clearly disagree)
+function layOver(a, b, pix, H, steps) {
+  const n = pix.length, J = new Float32Array(n * 8);
+  for (let q = 0; q < n; q++) {
+    const i = pix[q], x = (i % VN) / H2 - 1, y = Math.floor(i / VN) / H2 - 1, gx = (a[i + 1] - a[i - 1]) / 2 * H2, gy = (a[i + VN] - a[i - VN]) / 2 * H2;
+    J.set([gx * x, gx * y, gx, gy * x, gy * y, gy, -x * (gx * x + gy * y), -y * (gx * x + gy * y)], q * 8);
+  }
+  for (let it = 0; it < steps; it++) {
+    const A = new Float64Array(64), g = new Float64Array(8); let used = 0;
+    for (let q = 0; q < n; q++) {
+      const i = pix[q], x = (i % VN) / H2 - 1, y = Math.floor(i / VN) / H2 - 1, w = H[6] * x + H[7] * y + 1;
+      const v = sampleAt(b, ((H[0] * x + H[1] * y + H[2]) / w + 1) * H2, ((H[3] * x + H[4] * y + H[5]) / w + 1) * H2);
+      if (!(v === v)) continue;
+      const e = v - a[i], k = 1 / (1 + e * e), o = q * 8; used++;
+      for (let r = 0; r < 8; r++) { const jr = J[o + r] * k; g[r] += jr * e; for (let c = r; c < 8; c++) A[r * 8 + c] += jr * J[o + c]; }
+    }
+    if (used < n * 0.6) return null;
+    for (let r = 0; r < 8; r++) { A[r * 8 + r] *= 1.001; A[r * 8 + r] += 1e-3; for (let c = 0; c < r; c++) A[r * 8 + c] = A[c * 8 + r]; }
+    const d = solve(A, g, 8); if (!d || !d.every(Number.isFinite)) return null;
+    H = mul3(H, inv3([1 + d[0], d[1], d[2], d[3], 1 + d[4], d[5], d[6], d[7], 1]));
+    if (!H.every(Number.isFinite)) return null;
+    if (Math.max(...d.map(Math.abs)) < 2e-4) break;
+  }
+  return H;
+}
+// how well b, moved by H, agrees with a over the given pixels (-1 to 1)
+function agree(a, b, pix, H) {
+  let n = 0, sa = 0, sb = 0, aa = 0, bb = 0, ab = 0;
+  for (const i of pix) {
+    const x = (i % VN) / H2 - 1, y = Math.floor(i / VN) / H2 - 1, w = H[6] * x + H[7] * y + 1, q = sampleAt(b, ((H[0] * x + H[1] * y + H[2]) / w + 1) * H2, ((H[3] * x + H[4] * y + H[5]) / w + 1) * H2);
+    if (!(q === q)) continue; const p = a[i]; n++; sa += p; sb += q; aa += p * p; bb += q * q; ab += p * q;
+  }
+  return n < pix.length * 0.6 ? -1 : (ab - sa * sb / n) / Math.sqrt((aa - sa * sa / n) * (bb - sb * sb / n) + 1e-6);
+}
+// A, B: { grey: VN x VN brightness, pts: face points in the same picture }
+// hard: before anyone is let through, try many more starting positions to prove the picture is flat
+function viewScore(A, B, hard = false) {
+  const unit = pts => pts.map(p => [p[0] / H2 - 1, p[1] / H2 - 1]), pa = unit(A.pts), pb = unit(B.pts);
+  const a1 = blurGrey(A.grey, 1.5), b1 = blurGrey(B.grey, 1.5), a = evenOut(a1), b = evenOut(b1), a0 = blurGrey(a, 2.5), b0 = blurGrey(b, 2.5);
+  const edge = FACE_EDGE.map(i => A.pts[i]); let cx = 0, cy = 0; for (const p of edge) { cx += p[0] / edge.length; cy += p[1] / edge.length; }
+  const poly = edge.map(p => [cx + (p[0] - cx) * .92, cy + (p[1] - cy) * .92]), inside = new Uint8Array(VN * VN), pix = [];
+  for (let y = 2; y < VN - 2; y++) for (let x = 2; x < VN - 2; x++) {
+    let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) if ((poly[i][1] > y) !== (poly[j][1] > y) && x < (poly[j][0] - poly[i][0]) * (y - poly[i][1]) / (poly[j][1] - poly[i][1]) + poly[i][0]) c = !c;
+    if (c) { inside[y * VN + x] = 1; pix.push(y * VN + x); }
+  }
+  if (pix.length < 1500) return 0;
+  let best = 0;
+  let starts = [sheetFit(pa, pb), [1, 0, 0, 0, 1, 0, 0, 0, 1]].filter(Boolean);
+  if (hard) {
+    // rough pass: many starting positions on a blurred, thinned-out copy, then refine only the most promising
+    const a9 = blurGrey(a, 5), b9 = blurGrey(b, 5), few = pix.filter(q => (q % VN) % 2 === 0 && Math.floor(q / VN) % 2 === 0), tries = [];
+    starts.push(...starts.map(h => layOver(a9, b9, pix, h, 20)).filter(Boolean));
+    for (const w of [.62, .78, .95, 1.12]) for (const h of [.85, 1.05]) for (const x of [-.22, 0, .22]) {
+      const H = layOver(a9, b9, few, [w, 0, x, 0, h, 0, 0, 0, 1], 12); if (H) tries.push([agree(a9, b9, few, H), H]);
+    }
+    tries.sort((p, q) => q[0] - p[0]); starts.push(...tries.slice(0, 5).map(t => t[1]));
+  }
+  for (const start of starts) {
+    if (best > 0.96) break;
+    let H = layOver(a0, b0, pix, start, 25); H = H && layOver(a, b, pix, H, 25); if (!H) continue;
+    const w = new Float32Array(VN * VN).fill(NaN);
+    for (let y = 0; y < VN; y++) for (let x = 0; x < VN; x++) { const u = x / H2 - 1, v = y / H2 - 1, z = H[6] * u + H[7] * v + 1; w[y * VN + x] = sampleAt(b, ((H[0] * u + H[1] * v + H[2]) / z + 1) * H2, ((H[3] * u + H[4] * v + H[5]) / z + 1) * H2); }
+    const marks = [];
+    for (let y = 0; y + 16 <= VN; y += 8) for (let x = 0; x + 16 <= VN; x += 8) {
+      let n = 0, sa = 0, sw = 0, aa = 0, ww = 0, aw = 0;
+      for (let j = y; j < y + 16; j++) for (let i = x; i < x + 16; i++) { const o = j * VN + i, p = a[o], q = w[o]; if (!inside[o] || !(q === q)) continue; n++; sa += p; sw += q; aa += p * p; ww += q * q; aw += p * q; }
+      if (n < 190) continue;
+      marks.push((aw - sa * sw / n) / Math.sqrt((aa - sa * sa / n) * (ww - sw * sw / n) + 1e-6));
+    }
+    if (marks.length < 15) continue;
+    marks.sort((p, q) => p - q); best = Math.max(best, marks[marks.length >> 1]);
+  }
+  return best;   // 0 = couldn't be compared
+}
+
+// How far the head is turned (nose against the line from ear to ear, so leaning doesn't count), and the face's width for its height.
+function sideTurn(mesh) {
+  const a = mesh[234], b = mesh[454], w = Math.hypot(b[0] - a[0], b[1] - a[1]), t = ((mesh[1][0] - a[0]) * (b[0] - a[0]) + (mesh[1][1] - a[1]) * (b[1] - a[1])) / (w * w);
+  return { x: 0.5 - t, wide: w / Math.hypot(mesh[10][0] - mesh[152][0], mesh[10][1] - mesh[152][1]) };
+}
+const viewCanvas = document.createElement('canvas'); viewCanvas.width = viewCanvas.height = VN;
+const viewCtx = viewCanvas.getContext('2d', { willReadFrequently: true });
+// The straightened face from the last look, as brightness values plus where the face points fall in it.
+function viewOf(mesh) {
+  const [a, b, c, d, e, f] = chipFit(mesh).map(v => v * VN / 150);
+  viewCtx.imageSmoothingQuality = 'high'; viewCtx.setTransform(a, b, c, d, e, f); viewCtx.drawImage(camCanvas, 0, 0); viewCtx.setTransform(1, 0, 0, 1, 0, 0);
+  const px = viewCtx.getImageData(0, 0, VN, VN).data, grey = new Float32Array(VN * VN);
+  for (let i = 0; i < grey.length; i++) grey[i] = .299 * px[4 * i] + .587 * px[4 * i + 1] + .114 * px[4 * i + 2];
+  let sharp = 0, light = 0, n = 0; const g = blurGrey(grey, .8);
+  for (let y = 18; y < VN - 18; y++) for (let x = 18; x < VN - 18; x++) { const i = y * VN + x; sharp += (4 * g[i] - g[i - 1] - g[i + 1] - g[i - VN] - g[i + VN]) ** 2; light += g[i]; n++; }
+  return { grey, sharp: Math.sqrt(sharp / n) / (light / n + 10), pts: mesh.slice(0, 468).map(p => [a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f]), ...sideTurn(mesh) };
+}
 const DARK = 38;
 const samePlace = (a, b) => !a || Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.3;
 
@@ -875,6 +1017,7 @@ function ringTo(to, ms) {
   ring.runs = [[r, right], [l, left]].map(([el, at]) => el.animate(steps.map(k => ({ transform: at(k.p), offset: k.offset })), how));
   return wait(ms);
 }
+function ringFollow(p) { if (ringAt() > p) { ring.from = ring.to = Math.max(0, p - 0.001); ring.ms = 1; ring.began = 0; } ringTo(Math.max(p, 0.001), 140); }
 function ringClear() { ring.runs.forEach(a => a.cancel()); ring.runs = []; ring.from = ring.to = 0; $('#ring').classList.add('hidden'); }
 // Finishes the ring with a small pulse, like a photo being taken.
 async function ringDone() {
@@ -931,15 +1074,14 @@ async function showScanError(r) {
    The circle pulses until a face is found, then the ring sweeps while it's matched. */
 async function identify(ctl, skip) {
   const st = S.settings, start = performance.now();
-  let pool = [], lives = [], known = null, last = null, gone = 0, good = 0, firstGood = 0;
-  const restart = () => { pool = []; lives = []; known = null; ringClear(); $('#oval').classList.remove('good'); };
+  let pool = [], last = null, gone = 0, good = 0, firstGood = 0;
+  const restart = () => { pool = []; ringClear(); $('#oval').classList.remove('good'); };
   guide('Look at the camera', '', true);
   while (!ctl.cancelled) {
     const t = performance.now();
-    if (!known && good >= 10 && t - firstGood > 7000) return { timeout: true, seen: true };
+    if (good >= 10 && t - firstGood > 7000) return { timeout: true, seen: true };
     if (t - start > 20000) return { timeout: true, seen: good >= 4 };
-    const live = st.liveness && !looksReal(lives);
-    const v = await look(live);
+    const v = await look();
     if (ctl.cancelled) break;
     const f = v.face;
     if (!f || v.hint) {
@@ -951,32 +1093,27 @@ async function identify(ctl, skip) {
     if (!samePlace(last, f)) restart();
     last = f;
     if (Math.abs(f.a.yaw) > 0.5 || Math.abs(f.a.pitch) > 0.55) { guide('Look straight at the camera'); continue; }
-    if (live) lives.push({ real: f.real, live: f.live });
 
-    if (!known) {
-      if (!pool.length) guide('Hold still…', '', true);
-      ringTo(1 - 0.2 * 0.6 ** Math.min(pool.length, 5), checkMs());
-      await describe(f);
-      if (ctl.cancelled) break;
-      good++; firstGood ||= performance.now();
-      pool.push(f); if (pool.length > Math.max(5, st.frames)) pool.shift();
-      const m = decide(pool, skip), L = lives[lives.length - 1];
-      dbg(`best: ${m.top ? fullName(m.top.emp) + ' ' + m.top.score.toFixed(2) : '-'}  next: ${m.second ? m.second.score.toFixed(2) : '-'}  frames: ${m.votes}/${m.need}  light: ${f.light.toFixed(0)}  real: ${(L?.real ?? 0).toFixed(2)}  live: ${(L?.live ?? 0).toFixed(2)}`);
-      guide('Hold still…', f.light < DARK ? 'It’s a bit dark — turn towards the light' : good > 5 && !m.likely ? 'Take off safety glasses or a hood if you can' : '');
-      if (!m.ok) continue;
-      known = m;
-    }
+    if (!pool.length) guide('Hold still…', '', true);
+    ringTo(1 - 0.2 * 0.6 ** Math.min(pool.length, 5), checkMs());
+    if (st.liveness) f.view = viewOf(f.mesh);
+    await describe(f);
+    if (ctl.cancelled) break;
+    good++; firstGood ||= performance.now();
+    pool.push(f); if (pool.length > Math.max(5, st.frames)) pool.shift();
+    const m = decide(pool, skip);
+    dbg(`best: ${m.top ? fullName(m.top.emp) + ' ' + m.top.score.toFixed(2) : '-'}  next: ${m.second ? m.second.score.toFixed(2) : '-'}  frames: ${m.votes}/${m.need}  light: ${f.light.toFixed(0)}`);
+    guide('Hold still…', f.light < DARK ? 'It’s a bit dark — turn towards the light' : good > 5 && !m.likely ? 'Take off safety glasses or a hood if you can' : '');
+    if (!m.ok) continue;
 
-    if (st.liveness && !looksReal(lives)) {
-      ringTo(0.95, 700);
-      if (lives.length < 4) continue;
-      // Not sure it's a real face: a quick head turn settles it, instead of turning a real person away.
-      const turned = await turnCheck(ctl, pool);
-      if (turned === 'cancel') break;
-      if (!turned) return { spoof: true };
+    if (st.liveness) {
+      const r = await headCheck(ctl, f, m, skip);
+      if (r === 'cancel') break;
+      if (r === 'again') { restart(); last = null; guide('Look at the camera', '', true); continue; }
+      if (r === 'flat') return { spoof: true };
     }
     await ringDone();
-    return { emp: known.top.emp, score: known.top.score, old: known.old, emb: meanEmbedding(pool.map(p => p.emb)), embs: pool.map(p => p.emb) };
+    return { emp: m.top.emp, score: m.top.score, old: m.old, emb: meanEmbedding(pool.map(p => p.emb)), embs: pool.map(p => p.emb) };
   }
   return { cancelled: true };
 }
@@ -1002,14 +1139,56 @@ function decide(pool, skip) {
   return a || b || { top: null, second: null, votes: 0, need: st.frames, likely: false, ok: false };
 }
 
-async function turnCheck(ctl, pool) {
-  const base = { x: avg(pool.map(p => p.dir.x)), y: avg(pool.map(p => p.dir.y)) };
-  const n = Math.random() < 0.5 ? 2 : 3;
+/* Proves there's a real head there, not a photo or a phone screen. The person turns their head the way
+   the arrow points (left or right at random), and the turned view has to be one a flat picture couldn't
+   give. Then the turned face is matched again, so nobody can show a photo and then turn their own head.
+   Returns 'real', 'flat', 'again' (lost them, start over) or 'cancel'. */
+const CHECK = { turn: 0.09, flat: 0.93, gap: 0.03, wide: 0.86, sharp: 0.65, looks: 2 };
+async function headCheck(ctl, first, m, skip) {
+  const n = Math.random() < 0.5 ? 2 : 3, sign = n === 2 ? -1 : 1, base = first.view, start = performance.now();
+  let passes = 0, flats = 0, gone = 0, last = first, steady = 0.98, steadyDone = false, stranger = 0, turning = false, need = CHECK.looks;
   showPose(n); $('#poseDots').classList.add('hidden');
-  const got = await captureTurn(ctl, POSES[n], base, { check: true, timeoutMs: 12000 });
-  if (got === 'cancel') return 'cancel';
-  showPose(null);
-  return !!got;
+  scanMsg(`Turn your head ${POSES[n].dir}`); scanHint('Keep your eyes on the screen');
+  try {
+    while (!ctl.cancelled) {
+      if (performance.now() - start > 12000) return 'flat';
+      const { face: f, hint, crowd } = await look(turning);   // once they're turning, search afresh each time: following can lag for a look and give a false reading
+      if (ctl.cancelled) break;
+      if (!f) { if (crowd || ++gone >= 3) return 'again'; continue; }
+      gone = 0;
+      if (!samePlace(last, f)) return 'again';
+      last = f;
+      if (hint) { scanHint(hint); continue; }
+      const t = sideTurn(f.mesh), moved = (t.x - base.x) * sign, wasTurning = turning;
+      turning = moved > 0.05;
+      ringFollow(Math.min(0.95, Math.max(0, moved / (CHECK.turn * 1.25))));
+      if (moved < CHECK.turn) {
+        // Still facing forward: see how closely two ordinary looks agree on this camera, in this light.
+        if (!steadyDone && Math.abs(moved) < 0.03) { const s = viewScore(base, viewOf(f.mesh)); if (s > 0.5) { steady = s; steadyDone = true; } }
+        scanHint(moved < -0.05 ? 'The other way — follow the arrow' : moved > 0.04 ? 'A bit further' : 'Keep your eyes on the screen');
+        continue;
+      }
+      if (!wasTurning) continue;
+      const v = viewOf(f.mesh); let score = viewScore(base, v);
+      const limit = Math.min(moved > 0.18 ? 0.945 : CHECK.flat, steady - CHECK.gap);
+      if (score <= limit && score >= 0.35) score = Math.max(score, viewScore(base, v, true));   // looks real: try everything to prove it's flat before counting it
+      dbg(`turn ${moved.toFixed(2)}  flat ${score.toFixed(2)} (limit ${limit.toFixed(2)})  width ${(v.wide / base.wide).toFixed(2)}  sharp ${(v.sharp / base.sharp).toFixed(2)}  passes ${passes}`);
+      if (score < 0.35 || v.sharp < base.sharp * CHECK.sharp) { scanHint('Hold it there'); continue; }   // too blurred to tell
+      if (score > limit || (score > 0.8 && v.wide < base.wide * CHECK.wide)) {
+        passes = 0; if (score > 0.95) need = 3;   // looked flat: start the count again and ask for more
+        if (moved > 0.16 && score > 0.95 && ++flats >= 8) return 'flat';
+        scanHint('A bit further'); continue;
+      }
+      if (++passes < need) continue;
+      scanMsg('Hold it there…'); scanHint('');
+      await describe(f);
+      const who = rankPeople(m.old && f.old ? f.old : f.emb, skip).top, enough = (m.old ? S.settings.oldMatch.threshold : S.settings.threshold) - 0.1;
+      if (who?.emp.id === m.top.emp.id && who.score >= enough) { $('#arrow').classList.add('ok'); return 'real'; }
+      if (++stranger >= 3) return 'again';
+      passes = 1;
+    }
+    return 'cancel';
+  } finally { if (!$('#arrow').classList.contains('ok')) showPose(null); }
 }
 
 /* learning: strengthen a person's templates from confirmed scans */
@@ -1052,7 +1231,9 @@ async function startFlow(mode) {
       const r = await identify(ctl, skip);
       if (r.cancelled) return;
       if (r.spoof) {
-        await showMsg({ icon: '!', title: 'Face check failed', text: 'Use your real face, not a photo or screen. If it keeps happening, ask your supervisor.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 12000 });
+        const v = await showMsg({ icon: '!', title: 'We couldn’t see your head turn', text: 'Turn your head the way the arrow points, keeping your eyes on the screen. Photos and phone screens won’t work.',
+          buttons: [{ label: 'Try again', value: 'retry', cls: 'primary' }, { label: 'Cancel', value: 'cancel' }], timeout: 15000, timeoutValue: 'cancel' });
+        if (v === 'retry') continue;
         return;
       }
       if (r.timeout) {
@@ -1147,13 +1328,12 @@ async function readyCamera() {
 
 /* ---------- registration steps: straight, then follow the arrows ---------- */
 // How far to turn, as a share of face size: a slight turn, so the screen stays in view.
-// The photo check asks for a bit more, because a photo being waved about can wobble.
-const TURN = { side: 0.035, up: 0.018, max: 0.45, strict: 1.3 };
+const TURN = { side: 0.035, up: 0.018, max: 0.45 };
 const POSES = [
   { dir: null, text: 'Look straight at the camera' },
-  { dir: 'up', text: 'Look up slightly', hit: (x, y, k) => -y > TURN.up * k && -y * 2.5 > Math.abs(x) },
-  { dir: 'left', text: 'Look left slightly', hit: (x, y, k) => -x > TURN.side * k && -x > Math.abs(y) },
-  { dir: 'right', text: 'Look right slightly', hit: (x, y, k) => x > TURN.side * k && x > Math.abs(y) },
+  { dir: 'up', text: 'Look up slightly', hit: (x, y) => -y > TURN.up && -y * 2.5 > Math.abs(x) },
+  { dir: 'left', text: 'Look left slightly', hit: (x, y) => -x > TURN.side && -x > Math.abs(y) },
+  { dir: 'right', text: 'Look right slightly', hit: (x, y) => x > TURN.side && x > Math.abs(y) },
 ];
 // n = step number, or null to clear the arrow and the step dots
 function showPose(n) {
@@ -1189,52 +1369,39 @@ function headDir(f) {
 
 // The straight-on picture. The ring sweeps while it's being worked out.
 async function captureStraight(ctl, timeoutMs = 25000) {
-  const st = S.settings, start = performance.now(); let got = null, lives = [], last = null, gone = 0;
-  const restart = () => { got = null; lives = []; ringClear(); scanMsg(POSES[0].text); };
+  const start = performance.now();
   while (!ctl.cancelled) {
     if (performance.now() - start > timeoutMs) return null;
-    const { face: f, hint } = await look(st.liveness);
+    const { face: f, hint } = await look();
     if (ctl.cancelled) break;
-    if (!f) { if (++gone >= 2) restart(); if (hint) scanHint(hint); continue; }
-    gone = 0;
-    if (!samePlace(last, f)) restart();
-    last = f;
-    if (hint) { scanHint(hint); continue; }
-    if (!got) {
-      if (f.size < 0.22) { scanHint('Move closer'); continue; }
-      if (Math.abs(f.a.yaw) > 0.25 || Math.abs(f.a.pitch) > 0.4) { scanHint('Look straight at the camera'); continue; }
-      scanMsg('Hold it there…'); scanHint('');
-      ringTo(0.9, checkMs());
-      await describe(f);
-      dbg(`yaw ${f.a.yaw.toFixed(2)}  pitch ${f.a.pitch.toFixed(2)}  light ${f.light.toFixed(0)}`);
-      if (f.light < DARK) { restart(); scanHint('It’s too dark to register — turn towards the light'); continue; }
-      got = f;
-    }
-    lives.push({ real: f.real, live: f.live });
-    if (!st.liveness || looksReal(lives) || lives.length >= 4) return { face: got, lives };
-    ringTo(0.95, 700);
+    if (!f || hint) { if (hint) scanHint(hint); continue; }
+    if (f.size < 0.22) { scanHint('Move closer'); continue; }
+    if (Math.abs(f.a.yaw) > 0.25 || Math.abs(f.a.pitch) > 0.4) { scanHint('Look straight at the camera'); continue; }
+    scanMsg('Hold it there…'); scanHint('');
+    ringTo(0.9, checkMs());
+    await describe(f);
+    dbg(`yaw ${f.a.yaw.toFixed(2)}  pitch ${f.a.pitch.toFixed(2)}  light ${f.light.toFixed(0)}`);
+    if (f.light < DARK) { ringClear(); scanMsg(POSES[0].text); scanHint('It’s too dark to register — turn towards the light'); continue; }
+    return f;
   }
   return 'cancel';
 }
-const looksReal = list => list.length > 0 && avg(list.map(f => f.real ?? 0)) >= S.settings.realMin && avg(list.map(f => f.live ?? 0)) >= S.settings.liveMin;
 
 // Waits for a slight turn the way the arrow points. Registering takes the first look that shows it,
-// so there's nothing to hold. check: the stricter photo check, which needs two looks.
-async function captureTurn(ctl, pose, base, { check = false, timeoutMs = 7000, spare = null } = {}) {
-  const start = performance.now(); let seen = 0;
+// so there's nothing to hold.
+async function captureTurn(ctl, pose, base, { timeoutMs = 7000, spare = null } = {}) {
+  const start = performance.now();
   while (!ctl.cancelled) {
     if (performance.now() - start > timeoutMs) return null;
-    const { face: f, hint } = await look(false, check);
+    const { face: f, hint } = await look();
     if (ctl.cancelled) break;
     if (!f || hint) { if (hint) scanHint(f ? hint : 'Keep your face in the shape'); continue; }
     const dx = f.dir.x - base.x, dy = f.dir.y - base.y;
     dbg(`${pose.dir}  x ${dx.toFixed(3)}  y ${dy.toFixed(3)}`);
     if (Math.hypot(dx, dy) > TURN.max) { scanHint('Not so far'); continue; }
-    if (!pose.hit(dx, dy, check ? TURN.strict : 1)) {
-      seen = 0;
+    if (!pose.hit(dx, dy)) {
       if (spare && Math.hypot(dx, dy) < TURN.up) { drawChip(f.mesh); spare.getContext('2d').drawImage(chipCanvas, 0, 0); spare.used = true; }   // still facing forward: keep a second straight picture
-      scanHint(check ? 'Turn your head a little' : 'Just a little — keep your eyes on the screen'); continue; }
-    if (check) { ringTo(0.8, lookMs); if (++seen < 2) continue; return f; }
+      scanHint('Just a little — keep your eyes on the screen'); continue; }
     $('#arrow').classList.add('hold');
     scanMsg('Hold it there…'); scanHint('');
     await Promise.all([describe(f), ringTo(0.92, checkMs())]);
@@ -1257,7 +1424,7 @@ async function runEnrol(first, last) {
     const s1 = await captureStraight(ctl);
     if (s1 === 'cancel') return;
     if (!s1) { await fail('Stand in good light with your face in the shape and look straight at the camera. Please try again.'); return; }
-    const base = s1.face.dir, samples = [s1.face.emb];
+    const base = s1.dir, samples = [s1.emb];
     const spare = document.createElement('canvas'); spare.width = spare.height = 150;
     await poseDone(0);
 
@@ -1276,19 +1443,12 @@ async function runEnrol(first, last) {
     if (!turns) { await fail('We couldn’t see your head turn. Turn it slightly the way the arrow points, keeping your eyes on the screen. Please try again.'); return; }
     if (ctl.cancelled) return;
 
-    if (S.settings.liveness) {
-      if (!looksReal(s1.lives)) {
-        await showMsg({ icon: '!', title: 'Face check failed', text: 'Registration needs a real face in front of the camera — not a photo or screen. Please try again.', buttons: [{ label: 'OK', value: 'ok', cls: 'primary' }], timeout: 15000 });
-        return;
-      }
-    }
-
     // duplicate face check against everyone else
     const front = samples[0];
     const me = new Set(existing ? [existing.id] : []);
     let { top } = rankPeople(front, me);
     if (!top || top.score < S.settings.threshold) {
-      top = s1.face.old ? rankPeople(s1.face.old, me).top : null;
+      top = s1.old ? rankPeople(s1.old, me).top : null;
       if (top && top.score < S.settings.oldMatch.threshold) top = null;
     }
     if (top) {
@@ -1644,9 +1804,8 @@ function settingsHTML() {
         <input type="range" id="sMar" min="0" max="0.2" step="0.01" value="${st.margin}"><div class="valline" id="sMarV">${st.margin.toFixed(2)}</div></div>
       <div class="setcard"><h3>Frames to confirm</h3><p>Matching looks needed before accepting. A very clear match only needs 1. Default 3.</p>
         <input type="range" id="sFrames" min="2" max="8" step="1" value="${st.frames}"><div class="valline" id="sFramesV">${st.frames}</div></div>
-      <div class="setcard"><h3>Photo and screen check</h3><p>Anti-spoofing and liveness checks to block photos or videos held up to the camera. If it isn’t sure, it asks the person to turn their head.</p>
-        <label class="toggle"><input type="checkbox" id="sLive" ${st.liveness ? 'checked' : ''}> On</label>
-        <p style="margin-top:10px">Sensitivity</p><input type="range" id="sLiveMin" min="0.2" max="0.9" step="0.05" value="${st.realMin}"><div class="valline" id="sLiveMinV">${st.realMin.toFixed(2)}</div></div>
+      <div class="setcard"><h3>Head turn check</h3><p>Stops people signing in with a photo or a phone screen. After they're recognised, they turn their head the way the arrow points. Keep this on.</p>
+        <label class="toggle"><input type="checkbox" id="sLive" ${st.liveness ? 'checked' : ''}> On</label></div>
       <div class="setcard"><h3>Learn from sign-ins</h3><p>Adds confirmed, high-confidence scans to each person's templates so recognition improves over time (up to ${MAX_LEARNED} per person).</p>
         <label class="toggle"><input type="checkbox" id="sLearn" ${st.learn ? 'checked' : ''}> On</label></div>
       <div class="setcard"><h3>Show match scores</h3><p>Displays live scores on the camera screen. Use while testing to set strictness.</p>
@@ -1687,7 +1846,6 @@ function bindAdmin() {
   range('#sThr', 'threshold', v => v.toFixed(2));
   range('#sMar', 'margin', v => v.toFixed(2));
   range('#sFrames', 'frames', v => String(v));
-  range('#sLiveMin', 'realMin', v => v.toFixed(2), v => { st.liveMin = v; });
   const check = (id, key) => on(id, 'change', async e => { st[key] = e.target.checked; await saveSettings(); });
   check('#sLive', 'liveness'); check('#sLearn', 'learn'); check('#sDebug', 'debug');
   on('#sPinChange', 'click', changePasskey);
