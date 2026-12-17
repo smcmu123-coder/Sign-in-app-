@@ -1052,7 +1052,7 @@ function openAdd(returnTo = 'home', emp = null) {
 /* ---------- registration steps: straight, then follow the arrows ---------- */
 // How far to turn, as a share of face size: a slight turn, so the screen stays in view.
 // The photo check asks for a bit more, because a photo being waved about can wobble.
-const TURN = { side: 0.035, up: 0.018, max: 0.45, strict: 1.7 };
+const TURN = { side: 0.035, up: 0.018, max: 0.45, strict: 1.3 };
 const POSES = [
   { dir: null, text: 'Look straight at the camera' },
   { dir: 'up', text: 'Look up slightly', hit: (x, y, k) => -y > TURN.up * k && -y * 2.5 > Math.abs(x) },
